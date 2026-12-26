@@ -124,7 +124,7 @@ export function readReceipt(rawLines, today) {
       .flatMap((l) => l.amounts.map((a) => ({ value: a.value, line: l })))
       .sort((a, b) => b.value - a.value);
     if (candidates.length) { total = candidates[0].value; totalLine = candidates[0].line; }
-    if (candidates.length !== 1 && !payee) doubts.push('total');
+    if (!candidates.length || (candidates.length > 1 && !payee)) doubts.push('total');
   } else if (items.length && sum !== total) {
     doubts.push('sum');
   }
@@ -136,4 +136,21 @@ export function readReceipt(rawLines, today) {
     shop: shop.replace(/[\s|~_-]+$/, '').slice(0, 120), note: valueOf(lines, MESSAGE).slice(0, 500),
     date, total, items, itemsTotal: sum, doubts,
   };
+}
+
+const COST = { total: 4, sum: 2, date: 1, blurry: 0 };
+
+// Several readings of one image: keeps the most complete one. Its money is
+// trusted when the items add up to the total or another reading agrees, and
+// is marked as 'blurry' otherwise.
+export function bestReading(readings, today) {
+  const cost = (r) => r.doubts.reduce((s, d) => s + COST[d], 0);
+  const money = (r) => (r.kind === 'list' ? r.items.map((i) => i.amount).join() : String(r.total));
+  const results = readings.map((lines) => readReceipt(lines, today));
+  const best = results.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+  const addsUp = best.kind === 'receipt' && best.items.length > 1 && !best.doubts.includes('sum') && !best.doubts.includes('total');
+  const agreed = best.total !== null && results.some((r) => r !== best && money(r) === money(best));
+  const doubts = best.doubts.filter((d) => d !== 'blurry');
+  if (!addsUp && !agreed) doubts.push('blurry');
+  return { ...best, doubts };
 }

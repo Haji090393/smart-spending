@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
 import { suggestLabel, DEFAULT_LABELS } from '../public/js/labels.js';
-import { readReceipt } from '../public/js/receipt.js';
+import { bestReading, readReceipt } from '../public/js/receipt.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
 import { addMonths, weekStart } from '../public/js/dates.js';
 
@@ -117,4 +117,12 @@ test('the weekly report compares fairly and gives tips', () => {
   assert.match(r.tips.join('\n'), /up 80\.000đ on the same days last week/);
   assert.match(r.tips.join('\n'), /already over its monthly limit by 680\.000đ/);
   assert.match(r.tips.join('\n'), /“Coffee” 3 times, 180\.000đ/);
+});
+
+test('several readings: the complete one wins, and disagreement is flagged', () => {
+  const lost = lines(receipt.replace('TÔÑG CỘNG 399.000', '~~'));
+  assert.deepEqual([bestReading([lost, lines(receipt, 60)], TODAY)].map((r) => [r.total, r.doubts]), [[399000, []]]);
+  const paid = (amount) => lines(`Giao dịch thành công\n${amount} VND\n25/12/2026\nNgười nhận\nMAU`);
+  assert.deepEqual(bestReading([paid('446.500'), paid('446.500')], TODAY).doubts, []);
+  assert.deepEqual(bestReading([paid('448.500'), paid('446.500')], TODAY).doubts, ['blurry']);
 });

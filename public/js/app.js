@@ -2,7 +2,7 @@ import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
 import { DEFAULT_LABELS, suggestLabel } from './labels.js';
 import { formatMoney, parseAmount, parseQuick, plain } from './money.js';
-import { readReceipt } from './receipt.js';
+import { bestReading } from './receipt.js';
 import { byLabel, limitState, sum, supplyStatus, weeklyReport } from './report.js';
 import { busy, closeSheet, explain, field, form, h, meter, sheet, toast } from './ui.js';
 
@@ -273,7 +273,7 @@ async function reviewImages(files, index = 0) {
   let result;
   try {
     const { readImage } = await import('./ocr.js');
-    result = readReceipt(await readImage(files[index]), today());
+    result = bestReading(await readImage(files[index]), today());
   } catch (error) {
     console.error(error);
   }
