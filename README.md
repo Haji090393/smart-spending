@@ -1,6 +1,8 @@
 # Smart Spending
 
-A phone-friendly web app for logging daily spending in Vietnamese đồng with almost no typing.
+A phone-friendly web app for logging daily spending in Vietnamese đồng with almost no typing, and planning it with wallets.
+
+**Open it:** https://smart-spending-ten.vercel.app · **Telegram bot:** [@haji_spending_bot](https://t.me/haji_spending_bot)
 
 - **Spending:** type `45k lunch`, tap a favourite, or scan a receipt or payment screenshot and confirm.
 - **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 wallets for each objective.
@@ -29,4 +31,18 @@ There is no bundler. `npm run build` copies the library files into `public/vendo
 
 ## Telegram bot
 
-`supabase/functions/telegram` answers the bot and imports the app's own rules from `public/js`. It needs the secret `TELEGRAM_BOT_TOKEN` and must be deployed with JWT checks off, because it checks its own secrets. After the first deploy, or after changing the token, run `select private.call_telegram('setup')` in the database.
+`supabase/functions/telegram` answers the bot and imports the app's own rules from `public/js`. It needs the secret `TELEGRAM_BOT_TOKEN` and must be deployed with JWT checks off, because it checks its own secrets. To connect a chat, log in, tap the bell on the Spending screen and follow the steps. After the first deploy, or after changing the token, run `select private.call_telegram('setup')` in the database. To see whether Telegram is delivering messages, run it with `'status'`.
+
+## Libraries
+
+| Library | Version | Used for |
+|---|---|---|
+| [@supabase/supabase-js](https://github.com/supabase/supabase-js) | 2.121.0 | Login and data |
+| [tesseract.js](https://github.com/naptha/tesseract.js) | 7.0.0 | Reading images on the device |
+| [@tesseract.js-data/vie](https://github.com/naptha/tessdata) | 1.0.0 | Vietnamese for Tesseract |
+| [@fontsource-variable/inter-tight](https://fontsource.org/fonts/inter-tight) | 6.0.0 | The typeface |
+
+## More
+
+- `CLAUDE.md`: how the project is built, its rules, the design, and how to release.
+- `CHANGELOG.md`: what changed in each version.
