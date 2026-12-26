@@ -9,7 +9,7 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
 - **Report:** each week against the goal, with tips from fixed rules, and each wallet against its plan.
 - **Supplies:** household items and when to restock them.
-- **Telegram:** log spending by message, start with `business` or `family` to log there, and get an evening message with reminders, limits, supplies and the Sunday report.
+- **Telegram:** log spending by message, name `business` or `family` anywhere in it to log there, and get an evening message with reminders, limits, supplies and the Sunday report.
 
 Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal. These rules and the suggested wallets are in `public/js/plan.js`.
 
