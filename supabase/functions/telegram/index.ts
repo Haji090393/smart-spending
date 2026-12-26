@@ -167,15 +167,15 @@ async function connectPhone(chat: number, user: string) {
   const address = `${env('SUPABASE_URL')}/functions/v1/telegram/payment`;
   return say(chat, `Log payments from your iPhone's notifications. You need iOS 27 or later.
 
-1. In Shortcuts, tap +, then Edit > Automation > Notification. Choose your bank, Grab and Be apps. Leave the text filters empty.
+1. In Shortcuts, tap +, then Edit > Automation > Notification. Choose your bank, Grab and Be apps. Add no filter.
 2. Add the action Get Contents of URL and paste the address (first button below).
-3. In that action, set Method to POST and Request Body to JSON. Add five Text fields:
-• key: paste your key (second button)
-• app: the notification's App
-• title: the notification's Title
-• subtitle: the notification's Subtitle
-• text: the notification's Body
-4. Turn off Confirm Before Run. In the shortcut's Info > Privacy, turn on Allow Running When Locked. If your iPhone asks about the connection, choose Always Allow.
+3. Open that action's options. Set Method to POST and Request Body to JSON.
+4. Add a Text field named key, and paste your key as its value (second button).
+5. Add three more Text fields, named app, title and text. For each value: tap it, tap Select Variable, and choose Notification (it may be called Shortcut Input). Then tap the blue word that appears and choose:
+• app → App
+• title → Title
+• text → Body
+6. Turn off Confirm Before Run. In the shortcut's Info > Privacy, turn on Allow Running When Locked. If your iPhone asks about the connection, choose Always Allow.
 
 I'll write here when the first notification arrives.
 
