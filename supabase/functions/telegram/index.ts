@@ -84,7 +84,7 @@ async function everything(user: string, today: string) {
 
 async function link(chat: number, code: string) {
   const [found] = await ask(db.from('telegram_codes').delete().eq('code', code).gt('expires_at', new Date().toISOString()).select());
-  if (!found) return say(chat, `This link has expired. Open ${APP}, tap 🔔 and connect again.`);
+  if (!found) return say(chat, `This link has expired. Open ${APP}, tap the bell on the Spending screen and connect again.`);
   // A chat belongs to one account, so linking moves it to the newest one.
   await ask(db.from('telegram_accounts').delete().eq('chat_id', chat));
   await ask(db.from('telegram_accounts').upsert({ user_id: found.user_id, chat_id: chat }));
@@ -176,11 +176,11 @@ async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
   if (!message || message.chat.type !== 'private') return undefined;
   const chat = message.chat.id;
   const text = (message.text ?? '').trim();
-  const code = text.match(/^\/start ([0-9a-f]{32})$/)?.[1];
+  const code = text.match(/^(?:\/start\s+)?([0-9a-f]{32})$/)?.[1];
   if (code) return link(chat, code);
 
   const user = await owner(chat);
-  if (!user) return say(chat, `To connect this chat, open ${APP}, log in and tap 🔔.`);
+  if (!user) return say(chat, `This chat isn't connected yet. Open ${APP}, log in, tap the bell on the Spending screen, then copy the message shown there and send it here.`);
   if (message.photo || message.document) return say(chat, `I can't read images here. To scan one on your phone, open ${APP}`);
   if (text === '/today' || text === '/week') {
     const today = vietnamDay(new Date());

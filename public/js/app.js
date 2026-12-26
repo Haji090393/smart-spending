@@ -364,18 +364,55 @@ const ALERTS = [
   ['alert_weekly', 'Weekly report on Sunday'],
 ];
 
+// Three ways to connect, because the link alone fails where Telegram isn't
+// installed or t.me is blocked. All of them send the same one-time code.
+function connectBox(code) {
+  const command = `/start ${code}`;
+  const address = `tg://resolve?domain=${TELEGRAM_BOT}&start=${code}`;
+  const link = (href, text, main) => h('a', { class: `button${main ? ' main' : ''}`, href, target: href.startsWith('tg:') ? null : '_blank', rel: 'noopener' }, text);
+  const text = h('input', { readOnly: true, value: command, 'aria-label': 'Message to send', onclick: (e) => e.target.select() });
+  const copy = async (e) => {
+    const button = e.currentTarget;
+    try { await navigator.clipboard.writeText(command); button.textContent = 'Copied'; } catch { text.select(); toast('Select the message and copy it.'); }
+  };
+  return h('div', { class: 'block' },
+    h('p', {}, 'Connect Telegram to get alerts, and to log spending by sending a message such as “45k lunch”.'),
+    link(address, 'Open the Telegram app', true),
+    link(`https://web.telegram.org/a/#?tgaddr=${encodeURIComponent(address)}`, 'Open Telegram in the browser'),
+    h('p', { class: 'hint' }, 'Then tap Start in the chat.'),
+    h('p', {}, h('b', {}, 'Nothing opened, or no Start button?')),
+    h('p', {}, 'In Telegram, search for ', h('b', {}, `@${TELEGRAM_BOT}`), ' and send it this message:'),
+    h('div', { class: 'row' }, text, h('button', { type: 'button', onclick: copy }, 'Copy')),
+    h('p', { class: 'hint', role: 'status' }, 'Waiting for Telegram. This page updates by itself. The message works once, for 15 minutes.'));
+}
+
+// Notices the connection while Telegram is open beside this page.
+let watching;
+function watchTelegram() {
+  clearInterval(watching);
+  const dialog = document.querySelector('#sheet');
+  const box = dialog.lastChild;
+  const until = Date.now() + 15 * 60000;
+  watching = setInterval(async () => {
+    if (!dialog.open || !box.isConnected || Date.now() > until) { clearInterval(watching); return; }
+    const linked = await db.telegramAccount().catch(() => null);
+    if (!linked || !box.isConnected) return;
+    clearInterval(watching);
+    await busy(null, alertsSheet);
+    toast('Telegram is connected.');
+  }, 3000);
+}
+
 async function alertsSheet() {
   const linked = await db.telegramAccount();
   // The code is ready before the tap, because phones block links that open late.
   const code = linked ? null : await db.telegramCode();
   sheet('Alerts',
     linked
-      ? h('div', { class: 'block' }, h('p', {}, 'Telegram is connected. You can also log spending there, such as “45k lunch”.'),
+      ? h('div', { class: 'block' }, h('p', {}, `Telegram is connected. Send spending to @${TELEGRAM_BOT}, such as “45k lunch”.`),
         h('div', { class: 'row' }, h('a', { class: 'button grow', href: `https://t.me/${TELEGRAM_BOT}`, target: '_blank', rel: 'noopener' }, 'Open Telegram'),
           h('button', { type: 'button', class: 'danger', onclick: (e) => busy(e.currentTarget, async () => { await db.disconnectTelegram(); await alertsSheet(); }) }, 'Disconnect')))
-      : h('div', { class: 'block' }, h('p', {}, 'Connect Telegram to get alerts, and to log spending by sending a message such as “45k lunch”.'),
-        h('a', { class: 'button main', href: `https://t.me/${TELEGRAM_BOT}?start=${code}`, target: '_blank', rel: 'noopener' }, 'Connect Telegram'),
-        h('p', { class: 'hint' }, 'Tap Start in Telegram, then come back here.')),
+      : connectBox(code),
     h('fieldset', {}, h('legend', {}, 'Send me'), ALERTS.map(([key, name]) => h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: state.settings[key], onchange: (e) => {
         const box = e.target;
@@ -384,6 +421,7 @@ async function alertsSheet() {
         });
       } }), name)), h('p', { class: 'hint' }, 'The reminder, supplies and weekly report arrive at 20:00, Vietnam time.')));
   document.querySelector('#sheet').dataset.waiting = linked ? '' : 'telegram';
+  if (!linked) watchTelegram();
 }
 
 // ---------- Account ----------
