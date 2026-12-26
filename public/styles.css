@@ -18,7 +18,9 @@ h1 { font-size: 1.5rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 10px 14px; min-height: 44px; }
 button:disabled { opacity: .55; cursor: default; }
-button.main { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
+a.button { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; text-decoration: none; }
+fieldset { min-width: 0; margin-inline: 0; } legend { font-weight: 600; float: left; width: 100%; } legend + * { clear: both; }
+button.main, a.button.main { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
 button.wide { width: 100%; }
 button.link { border: 0; background: none; color: var(--main); padding: 10px 0; text-decoration: underline; text-underline-offset: 3px; }
 button.danger { color: var(--over); }

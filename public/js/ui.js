@@ -53,6 +53,7 @@ export function sheet(title, ...children) {
     h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'icon', 'aria-label': 'Close', onclick: () => dialog.close() }, '✕')),
     ...children,
   );
+  dialog.dataset.waiting = '';
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
 }

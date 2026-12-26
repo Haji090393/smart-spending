@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
 import { suggestLabel, DEFAULT_LABELS } from '../public/js/labels.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
+import { boughtSupplies, crossedLimits, eveningMessage } from '../public/js/alerts.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
 import { addMonths, weekStart } from '../public/js/dates.js';
 
@@ -125,4 +126,26 @@ test('several readings: the complete one wins, and disagreement is flagged', () 
   const paid = (amount) => lines(`Giao dịch thành công\n${amount} VND\n25/12/2026\nNgười nhận\nMAU`);
   assert.deepEqual(bestReading([paid('446.500'), paid('446.500')], TODAY).doubts, []);
   assert.deepEqual(bestReading([paid('448.500'), paid('446.500')], TODAY).doubts, ['blurry']);
+});
+
+test('limit and supply alerts fire once, when something changes', () => {
+  const labels = [{ id: 'f', name: 'Food', monthly_limit: 100000 }];
+  const rows = (...amounts) => amounts.map((amount) => ({ amount, label_id: 'f' }));
+  assert.deepEqual(crossedLimits(labels, rows(50000), rows(50000, 30000)), ['Food is at 80% of its limit.']);
+  assert.deepEqual(crossedLimits(labels, rows(80000), rows(80000, 5000)), []);
+  assert.deepEqual(crossedLimits(labels, rows(80000), rows(80000, 30000)), ['Food is 10.000đ over its limit.']);
+  const supplies = [{ name: 'Gạo', last_bought: '2026-12-01' }];
+  const row = (note) => [{ shop: '', note, spent_on: TODAY }];
+  assert.equal(boughtSupplies(supplies, row('gạo ST25'))[0].day, TODAY);
+  assert.deepEqual(boughtSupplies(supplies, row('gaodep')), []);
+});
+
+test('the evening message follows the settings and stays quiet otherwise', () => {
+  const settings = { alert_evening: true, alert_limits: true, alert_supplies: true, alert_weekly: true, weekly_goal: 100000 };
+  const row = { amount: 90000, label_id: 'f', spent_on: TODAY, shop: '', note: 'rice', added: true };
+  const all = { rows: [row], loggedToday: (r) => r.added, labels: [{ id: 'f', name: 'Food', monthly_limit: 100000 }], settings, supplies: [{ name: 'Soap', every_days: 10, last_bought: '2026-12-16' }], today: TODAY };
+  assert.equal(eveningMessage(all), '⚠️ Food is at 90% of its limit.\n\n🧺 Time to restock:\n• Soap (due today)');
+  assert.match(eveningMessage({ ...all, rows: [], supplies: [] }), /^📝 Nothing logged today/);
+  assert.equal(eveningMessage({ ...all, settings: {} }), '');
+  assert.match(eveningMessage({ ...all, today: '2026-12-27', supplies: [] }), /📊 This week: 90\.000đ\n10\.000đ left of your 100\.000đ goal/);
 });

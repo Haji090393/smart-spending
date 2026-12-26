@@ -20,7 +20,7 @@ createServer(async (req, res) => {
   try {
     let body = await readFile(join('public', file));
     if (file === '/js/config.js' && SUPABASE_URL) {
-      body = `export const SUPABASE_URL = '${SUPABASE_URL}';\nexport const SUPABASE_KEY = '${SUPABASE_KEY}';\n`;
+      body = String(body).replace(/(SUPABASE_URL = )'.*'/, `$1'${SUPABASE_URL}'`).replace(/(SUPABASE_KEY = )'.*'/, `$1'${SUPABASE_KEY}'`);
     }
     res.writeHead(200, { ...base, 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
     res.end(body);

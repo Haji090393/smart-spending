@@ -1,7 +1,9 @@
+import { boughtSupplies, crossedLimits } from './alerts.js';
+import { TELEGRAM_BOT } from './config.js';
 import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
 import { DEFAULT_LABELS, suggestLabel } from './labels.js';
-import { formatMoney, parseAmount, parseQuick, plain } from './money.js';
+import { formatMoney, parseAmount, parseQuick } from './money.js';
 import { bestReading } from './receipt.js';
 import { byLabel, limitState, sum, supplyStatus, weeklyReport } from './report.js';
 import { busy, closeSheet, explain, field, form, h, meter, sheet, toast } from './ui.js';
@@ -63,43 +65,18 @@ async function start(user) {
 // ---------- Saving spending ----------
 
 async function saveSpending(rows, { undo = false } = {}) {
-  const spentBefore = new Map(state.labels.map((l) => [l.id, sum(state.thisMonth.filter((r) => r.label_id === l.id))]));
+  const before = state.thisMonth;
   const saved = await db.insert('spendings', rows);
   state.choices = [...saved.filter((r) => r.label_id), ...state.choices];
-  const bought = await markBought(saved);
+  const bought = boughtSupplies(state.supplies, saved);
+  for (const { supply, day } of bought) Object.assign(supply, await db.update('supplies', supply.id, { last_bought: day }));
   await refresh();
-  const messages = [`Saved ${formatMoney(sum(saved))}.`, ...limitAlerts(spentBefore)];
-  if (bought.length) messages.push(`Marked as bought: ${bought.join(', ')}.`);
+  const messages = [`Saved ${formatMoney(sum(saved))}.`, ...crossedLimits(state.labels, before, state.thisMonth)];
+  if (bought.length) messages.push(`Marked as bought: ${bought.map((b) => b.supply.name).join(', ')}.`);
   toast(messages.join(' '), undo && !bought.length && {
     name: 'Undo',
     run: () => busy(null, async () => { await db.remove('spendings', saved.map((r) => r.id)); await refresh(); toast('Removed.'); }),
   });
-}
-
-// Says so only when this spending is what crossed 80% or 100% of a limit.
-function limitAlerts(before) {
-  return state.labels.flatMap((l) => {
-    const spent = sum(state.thisMonth.filter((r) => r.label_id === l.id));
-    const now = limitState(spent, l.monthly_limit);
-    if (!['near', 'over'].includes(now) || now === limitState(before.get(l.id) ?? 0, l.monthly_limit)) return [];
-    return now === 'over'
-      ? `${l.name} is ${formatMoney(spent - l.monthly_limit)} over its limit.`
-      : `${l.name} is at ${Math.round((spent / l.monthly_limit) * 100)}% of its limit.`;
-  });
-}
-
-// A spending that names a supply, such as "gạo", restarts its reminder.
-async function markBought(rows) {
-  const names = [];
-  for (const supply of state.supplies) {
-    const day = rows
-      .filter((r) => ` ${plain(`${r.shop} ${r.note}`).replace(/[^\p{L}\p{N}]+/gu, ' ')} `.includes(` ${plain(supply.name)} `))
-      .map((r) => r.spent_on).sort().at(-1);
-    if (!day || day <= supply.last_bought) continue;
-    Object.assign(supply, await db.update('supplies', supply.id, { last_bought: day }));
-    names.push(supply.name);
-  }
-  return names;
 }
 
 // ---------- Shared inputs ----------
@@ -148,11 +125,14 @@ function spendingView() {
   const files = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => { const picked = [...e.target.files]; e.target.value = ''; if (picked.length) reviewImages(picked); } });
 
   return [
-    h('div', { class: 'between' }, h('h1', {}, 'Spending'), h('button', { type: 'button', class: 'icon', 'aria-label': 'Account', onclick: accountSheet }, '👤')),
+    h('div', { class: 'between' }, h('h1', { class: 'grow' }, 'Spending'),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Alerts', onclick: (e) => busy(e.currentTarget, alertsSheet) }, '🔔'),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Account', onclick: accountSheet }, '👤')),
     h('section', { class: 'card' },
       form({ class: 'row' }, async (f) => {
         const quick = parseQuick(f.quick.value);
         if (!quick) throw new Error('Add an amount, such as “45k lunch”.');
+        if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
         await saveSpending([{ amount: quick.amount, note: quick.note.slice(0, 500), label_id: suggest(quick.note), spent_on: today(), source: 'quick' }], { undo: true });
       },
       h('input', { class: 'grow', name: 'quick', 'aria-label': 'Quick add', placeholder: '45k lunch', autocomplete: 'off', enterKeyHint: 'done' }),
@@ -471,6 +451,37 @@ function supplySheet(supply) {
     h('button', { type: 'submit', class: 'main' }, 'Save'))));
 }
 
+// ---------- Alerts ----------
+
+const ALERTS = [
+  ['alert_evening', 'Evening reminder when nothing is logged'],
+  ['alert_limits', 'A label reaches 80% or passes its limit'],
+  ['alert_supplies', 'Supplies are due'],
+  ['alert_weekly', 'Weekly report on Sunday'],
+];
+
+async function alertsSheet() {
+  const linked = await db.telegramAccount();
+  // The code is ready before the tap, because phones block links that open late.
+  const code = linked ? null : await db.telegramCode();
+  sheet('Alerts',
+    linked
+      ? h('div', { class: 'card' }, h('p', {}, '✅ Telegram is connected. You can also log spending there, such as “45k lunch”.'),
+        h('div', { class: 'row' }, h('a', { class: 'button grow', href: `https://t.me/${TELEGRAM_BOT}`, target: '_blank', rel: 'noopener' }, 'Open Telegram'),
+          h('button', { type: 'button', class: 'danger', onclick: (e) => busy(e.currentTarget, async () => { await db.disconnectTelegram(); await alertsSheet(); }) }, 'Disconnect')))
+      : h('div', { class: 'card' }, h('p', {}, 'Connect Telegram to get alerts, and to log spending by sending a message such as “45k lunch”.'),
+        h('a', { class: 'button main', href: `https://t.me/${TELEGRAM_BOT}?start=${code}`, target: '_blank', rel: 'noopener' }, 'Connect Telegram'),
+        h('p', { class: 'hint' }, 'Tap Start in Telegram, then come back here.')),
+    h('fieldset', { class: 'card' }, h('legend', {}, 'Send me'), ALERTS.map(([key, name]) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: state.settings[key], onchange: (e) => {
+        const box = e.target;
+        busy(box, async () => {
+          try { state.settings = await db.saveSettings({ [key]: box.checked }); } catch (error) { box.checked = !box.checked; throw error; }
+        });
+      } }), name)), h('p', { class: 'hint' }, 'The reminder, supplies and weekly report arrive at 20:00, Vietnam time.')));
+  document.querySelector('#sheet').dataset.waiting = linked ? '' : 'telegram';
+}
+
 // ---------- Account ----------
 
 function accountSheet() {
@@ -538,11 +549,17 @@ auth.onAuthStateChange((event, session) => {
   });
 });
 
-// A phone can keep the app open for days: catch up when it is shown again.
+// Catches up when the app is shown again, which can be days later.
 let shownOn = today();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || !state.user || shownOn === today()) return;
+  const dialog = document.querySelector('#sheet');
+  if (document.hidden || !state.user) return;
+  if (dialog.open) {
+    if (dialog.dataset.waiting === 'telegram') busy(null, async () => { if (await db.telegramAccount()) await alertsSheet(); });
+    return;
+  }
+  // Spending may have been added in Telegram meanwhile.
+  if (shownOn !== today()) Object.assign(state, { month: monthStart(today()), week: weekStart(today()) });
   shownOn = today();
-  Object.assign(state, { month: monthStart(today()), week: weekStart(today()) });
-  if (!document.querySelector('#sheet').open) busy(null, refresh);
+  busy(null, async () => { await loadLists(); await refresh(); });
 });

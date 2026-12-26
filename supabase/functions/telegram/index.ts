@@ -1,0 +1,221 @@
+// The Telegram bot. Routes:
+//   /telegram          messages from Telegram
+//   /telegram/evening  the daily message, called by the database schedule
+//   /telegram/setup    tells Telegram where to send messages; run once
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../../../public/js/alerts.js';
+import { addDays, monthStart } from '../../../public/js/dates.js';
+import { suggestLabel } from '../../../public/js/labels.js';
+import { formatMoney, parseQuick } from '../../../public/js/money.js';
+import { byLabel, sum } from '../../../public/js/report.js';
+
+const env = (name: string) => Deno.env.get(name) ?? '';
+const TOKEN = env('TELEGRAM_BOT_TOKEN');
+const API = env('TELEGRAM_API') || 'https://api.telegram.org';
+const APP = 'https://smart-spending-ten.vercel.app';
+const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
+
+const HELP = `Send what you spent, such as:
+45k lunch
+1tr2 rent
+gạo 5kg 185.000
+
+/today shows today's spending
+/week shows this week
+
+To scan a receipt, open ${APP}`;
+
+const vietnamDay = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(date);
+
+async function sha256(text: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const webhookSecret = () => sha256(`${TOKEN}:webhook`);
+
+async function telegram(method: string, body: unknown) {
+  const response = await fetch(`${API}/bot${TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!result.ok) console.error(method, result.error_code, result.description);
+  return result;
+}
+const say = (chat_id: number, text: string, buttons?: unknown[][]) =>
+  telegram('sendMessage', { chat_id, text, link_preview_options: { is_disabled: true }, ...(buttons && { reply_markup: { inline_keyboard: buttons } }) });
+
+// deno-lint-ignore no-explicit-any
+async function ask(query: any): Promise<any> {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+}
+
+// This key can read everyone's rows, so every query names the person.
+const mine = (table: string, user: string, columns = '*') => db.from(table).select(columns).eq('user_id', user);
+
+async function spendings(user: string, from: string) {
+  const rows = [];
+  for (;;) {
+    const page = await ask(mine('spendings', user).gte('spent_on', from).order('spent_on').order('id').range(rows.length, rows.length + 999));
+    rows.push(...page);
+    if (page.length < 1000) return rows;
+  }
+}
+
+async function everything(user: string, today: string) {
+  const from = [monthStart(today), addDays(today, -14)].sort()[0];
+  const [rows, labels, settings, supplies] = await Promise.all([
+    spendings(user, from), ask(mine('labels', user).order('position')), ask(mine('settings', user).maybeSingle()), ask(mine('supplies', user)),
+  ]);
+  const month = rows.filter((r) => r.spent_on >= monthStart(today) && r.spent_on <= today);
+  return { rows, month, labels, settings: settings ?? {}, supplies };
+}
+
+async function link(chat: number, code: string) {
+  const [found] = await ask(db.from('telegram_codes').delete().eq('code', code).gt('expires_at', new Date().toISOString()).select());
+  if (!found) return say(chat, `This link has expired. Open ${APP}, tap 🔔 and connect again.`);
+  // A chat belongs to one account, so linking moves it to the newest one.
+  await ask(db.from('telegram_accounts').delete().eq('chat_id', chat));
+  await ask(db.from('telegram_accounts').upsert({ user_id: found.user_id, chat_id: chat }));
+  return say(chat, `✅ Connected.\n\n${HELP}`);
+}
+
+const labelButtons = (id: string, labels: { id: string; name: string; icon: string }[]) => {
+  const buttons = labels.slice(0, 40).map((l) => ({ text: `${l.icon} ${l.name}`, callback_data: `set:${id}:${l.id.slice(0, 8)}` }));
+  return Array.from({ length: Math.ceil(buttons.length / 2) }, (_, i) => buttons.slice(i * 2, i * 2 + 2));
+};
+const savedButtons = (id: string) => [[{ text: '🏷️ Change label', callback_data: `pick:${id}` }, { text: '↩️ Undo', callback_data: `undo:${id}` }]];
+
+async function log(chat: number, user: string, messageId: number, text: string) {
+  const quick = parseQuick(text);
+  if (!quick) return say(chat, HELP);
+  const amount = Number(quick.amount);
+  if (amount < 1000) return say(chat, `Did you mean ${amount}k? Please send it again, such as “${`${amount}k ${quick.note}`.trim()}”.`);
+  if (amount > 1e11) return say(chat, 'That amount is too large. Please check it.');
+
+  const today = vietnamDay(new Date());
+  const [{ month, labels, settings, supplies }, history] = await Promise.all([
+    everything(user, today),
+    ask(mine('spendings', user, 'shop,note,label_id').not('label_id', 'is', null).order('created_at', { ascending: false }).limit(300)),
+  ]);
+  // The id comes from the message, so a message Telegram sends twice is saved once.
+  const hash = await sha256(`${chat}:${messageId}`);
+  const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  const row = { id, user_id: user, amount, note: quick.note.slice(0, 500), shop: '', label_id: suggestLabel(quick.note, labels, history), spent_on: today, source: 'quick' };
+  const { error } = await db.from('spendings').insert(row);
+  if (error?.code === '23505') return undefined;
+  if (error) throw error;
+
+  const label = labels.find((l: { id: string }) => l.id === row.label_id);
+  const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? `${label.icon} ${label.name}` : '❔ No label yet'];
+  if (settings.alert_limits !== false) lines.push(...crossedLimits(labels, month, [...month, row]).map((l: string) => `⚠️ ${l}`));
+  for (const { supply, day } of boughtSupplies(supplies, [row])) {
+    await ask(db.from('supplies').update({ last_bought: day }).eq('id', supply.id).eq('user_id', user));
+    lines.push(`🧺 ${supply.name} marked as bought.`);
+  }
+  return say(chat, lines.join('\n'), label ? savedButtons(id) : [...labelButtons(id, labels), ...savedButtons(id).map((b) => b.slice(1))]);
+}
+
+async function press(query: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } }) {
+  await telegram('answerCallbackQuery', { callback_query_id: query.id });
+  const chat = query.message?.chat.id;
+  const [action, id, short] = (query.data ?? '').split(':');
+  if (!chat || !/^[0-9a-f-]{36}$/.test(id ?? '')) return;
+  const user = await owner(chat);
+  if (!user) return;
+  const edit = (text: string, buttons: unknown[][] = []) => telegram('editMessageText', { chat_id: chat, message_id: query.message!.message_id, text, reply_markup: { inline_keyboard: buttons } });
+
+  if (action === 'undo') {
+    const [gone] = await ask(db.from('spendings').delete().eq('id', id).eq('user_id', user).select());
+    await edit(gone ? `↩️ Removed ${formatMoney(gone.amount)}${gone.note ? ` · ${gone.note}` : ''}` : 'This was already removed.');
+    return;
+  }
+  const labels = await ask(mine('labels', user).order('position'));
+  if (action === 'pick') {
+    await telegram('editMessageReplyMarkup', { chat_id: chat, message_id: query.message!.message_id, reply_markup: { inline_keyboard: labelButtons(id, labels) } });
+  }
+  if (action === 'set') {
+    const label = labels.find((l: { id: string }) => l.id.startsWith(short));
+    if (!label) return;
+    const [row] = await ask(db.from('spendings').update({ label_id: label.id }).eq('id', id).eq('user_id', user).select());
+    await edit(row ? `✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}\n${label.icon} ${label.name}` : 'This was already removed.', row ? savedButtons(id) : []);
+  }
+}
+
+const owner = async (chat: number): Promise<string | undefined> =>
+  (await ask(db.from('telegram_accounts').select('user_id').eq('chat_id', chat).maybeSingle()))?.user_id;
+
+async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
+  if (update.callback_query) return press(update.callback_query);
+  const message = update.message;
+  if (!message || message.chat.type !== 'private') return undefined;
+  const chat = message.chat.id;
+  const text = (message.text ?? '').trim();
+  const code = text.match(/^\/start ([0-9a-f]{32})$/)?.[1];
+  if (code) return link(chat, code);
+
+  const user = await owner(chat);
+  if (!user) return say(chat, `To connect this chat, open ${APP}, log in and tap 🔔.`);
+  if (message.photo || message.document) return say(chat, `I can't read images here. To scan one on your phone, open ${APP}`);
+  if (text === '/today' || text === '/week') {
+    const today = vietnamDay(new Date());
+    const all = await everything(user, today);
+    if (text === '/week') return say(chat, weekMessage({ ...all, monthRows: all.month, today }));
+    const rows = all.rows.filter((r) => r.spent_on === today);
+    const name = (id: string) => all.labels.find((l: { id: string }) => l.id === id)?.name ?? 'No label';
+    return say(chat, rows.length ? `Today: ${formatMoney(sum(rows))}\n${byLabel(rows).map(({ id, amount }) => `• ${name(id)}: ${formatMoney(amount)}`).join('\n')}` : 'Nothing logged today.');
+  }
+  if (!text || text.startsWith('/')) return say(chat, HELP);
+  return log(chat, user, message.message_id, text);
+}
+
+async function evening() {
+  const today = vietnamDay(new Date());
+  const accounts = await ask(db.from('telegram_accounts').select('user_id,chat_id').or(`last_evening.is.null,last_evening.lt.${today}`).limit(1000));
+  let sent = 0;
+  for (const { user_id, chat_id } of accounts) {
+    try {
+      const all = await everything(user_id, today);
+      const text = eveningMessage({ ...all, today, loggedToday: (r: { created_at: string }) => vietnamDay(new Date(r.created_at)) === today });
+      if (text) {
+        const result = await say(chat_id, text);
+        // The person blocked the bot: stop writing to them.
+        if (result.error_code === 403) { await ask(db.from('telegram_accounts').delete().eq('user_id', user_id)); continue; }
+        if (!result.ok) continue;
+        sent += 1;
+      }
+      await ask(db.from('telegram_accounts').update({ last_evening: today }).eq('user_id', user_id));
+    } catch (error) {
+      console.error('evening', error);
+    }
+  }
+  return { accounts: accounts.length, sent };
+}
+
+async function setup() {
+  const me = await telegram('getMe', {});
+  const hook = await telegram('setWebhook', { url: `${env('SUPABASE_URL')}/functions/v1/telegram`, secret_token: await webhookSecret(), allowed_updates: ['message', 'callback_query'] });
+  await telegram('setMyCommands', { commands: [{ command: 'today', description: "Today's spending" }, { command: 'week', description: 'This week' }, { command: 'help', description: 'How to log spending' }] });
+  return { bot: me.result?.username ?? null, ok: Boolean(me.ok && hook.ok), problem: me.description ?? (hook.ok ? undefined : hook.description) };
+}
+
+Deno.serve(async (request) => {
+  if (request.method !== 'POST') return new Response('Not found', { status: 404 });
+  if (!TOKEN) return Response.json({ ok: false, problem: 'TELEGRAM_BOT_TOKEN is not set' }, { status: 503 });
+  const route = new URL(request.url).pathname.split('/').filter(Boolean).at(-1);
+  if (route === 'evening' || route === 'setup') {
+    const allowed = await ask(db.rpc('is_cron_secret', { candidate: request.headers.get('x-cron-secret') ?? '' }));
+    if (!allowed) return new Response('Forbidden', { status: 403 });
+    return Response.json(await (route === 'setup' ? setup() : evening()));
+  }
+  if (request.headers.get('x-telegram-bot-api-secret-token') !== await webhookSecret()) return new Response('Forbidden', { status: 403 });
+  const update = await request.json();
+  try {
+    await receive(update);
+  } catch (error) {
+    console.error(error);
+    const chat = update.message?.chat.id;
+    if (chat) await say(chat, 'Something went wrong, and this was not saved. Please try again.');
+  }
+  // Any other answer would make Telegram send the message again.
+  return new Response('ok');
+});

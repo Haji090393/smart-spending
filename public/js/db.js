@@ -41,3 +41,8 @@ export async function startAccount(labels) {
   await ask(client.from('labels').upsert(labels, { onConflict: 'user_id,name', ignoreDuplicates: true }));
   return saveSettings({ monthly_budget: null, weekly_goal: null });
 }
+
+export const telegramAccount = () => ask(client.from('telegram_accounts').select('created_at').maybeSingle());
+export const telegramCode = async () => (await ask(client.from('telegram_codes').insert({}).select().single())).code;
+// Row level security limits this to the person's own link.
+export const disconnectTelegram = () => ask(client.from('telegram_accounts').delete().not('user_id', 'is', null));
