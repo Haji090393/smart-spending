@@ -339,6 +339,7 @@ function reviewSheet(title, file, result, next) {
   field('Date', h('input', { type: 'date', name: 'day', required: true, max: today(), value: result.date ?? today() })),
   !isList && lines.length > 1 && h('label', { class: 'check' }, toggle, 'Split the items by label'),
   oneBox, linesBox,
+  h('p', { class: 'hint field' }, 'A digit can be misread, so compare the amounts with the image before you confirm.'),
   !isList && !lines.length && field('Note', h('input', { name: 'note', maxLength: 500, value: result.note })),
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: next }, 'Skip'), h('button', { type: 'submit', class: 'main' }, 'Confirm'))));
 }
