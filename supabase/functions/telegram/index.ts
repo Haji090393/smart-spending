@@ -2,6 +2,7 @@
 //   /telegram          messages from Telegram
 //   /telegram/evening  the daily message, called by the database schedule
 //   /telegram/setup    tells Telegram where to send messages; run once
+//   /telegram/status   what Telegram says about its deliveries to this bot
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boughtSupplies, crossedLimits, eveningMessage, scopes, weekMessage } from '../../../public/js/alerts.js';
 import { addDays, monthStart } from '../../../public/js/dates.js';
@@ -230,14 +231,20 @@ async function setup() {
   return { bot: me.result?.username ?? null, ok: Boolean(me.ok && hook.ok), problem: me.description ?? (hook.ok ? undefined : hook.description) };
 }
 
+async function status() {
+  const [me, hook] = await Promise.all([telegram('getMe', {}), telegram('getWebhookInfo', {})]);
+  const { url, pending_update_count, last_error_date, last_error_message, allowed_updates } = hook.result ?? {};
+  return { bot: me.result?.username ?? null, url, pending_update_count, last_error_date, last_error_message, allowed_updates, problem: me.description ?? hook.description };
+}
+
 Deno.serve(async (request) => {
   if (request.method !== 'POST') return new Response('Not found', { status: 404 });
   if (!TOKEN) return Response.json({ ok: false, problem: 'TELEGRAM_BOT_TOKEN is not set' }, { status: 503 });
   const route = new URL(request.url).pathname.split('/').filter(Boolean).at(-1);
-  if (route === 'evening' || route === 'setup') {
+  if (route === 'evening' || route === 'setup' || route === 'status') {
     const allowed = await ask(db.rpc('is_cron_secret', { candidate: request.headers.get('x-cron-secret') ?? '' }));
     if (!allowed) return new Response('Forbidden', { status: 403 });
-    return Response.json(await (route === 'setup' ? setup() : evening()));
+    return Response.json(await { evening, setup, status }[route]());
   }
   if (request.headers.get('x-telegram-bot-api-secret-token') !== await webhookSecret()) return new Response('Forbidden', { status: 403 });
   const update = await request.json();
