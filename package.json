@@ -1,0 +1,15 @@
+{
+  "name": "smart-spending",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && node scripts/serve.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
+    "@tesseract.js-data/vie": "1.0.0",
+    "tesseract.js": "7.0.0"
+  }
+}
