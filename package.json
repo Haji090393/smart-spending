@@ -1,6 +1,6 @@
 {
   "name": "smart-spending",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Log daily spending in Vietnamese đồng with almost no typing, and plan it with wallets.",
   "homepage": "https://smart-spending-ten.vercel.app",
   "repository": {

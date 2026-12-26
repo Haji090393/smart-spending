@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 (26 December 2026)
+
+- Reading images is rebuilt. In a photo, the paper is cut out, turned upright and flattened before it is read. Payment screens with a heading and value on one line, fees, tax and wrapped item names are understood. Handwriting still can't be read.
+- The spending and scan forms have an objective, which also decides the labels to choose from.
+- Splitting a receipt shares fees, tax and discounts between the labels, so it adds up to what was paid.
+- The weekly report can show one objective or all of them together.
+
 ## 2.0.1 (26 December 2026)
 
 - Telegram can be connected in three ways: the app, the browser, or a message to copy. The page notices the connection by itself.

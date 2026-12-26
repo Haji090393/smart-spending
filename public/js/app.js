@@ -4,11 +4,11 @@ import { TELEGRAM_BOT } from './config.js';
 import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
 import { formatMoney, parseAmount, parseQuick } from './money.js';
-import { limitsOf, monthOf, takeObjective } from './plan.js';
+import { combine, limitsOf, monthOf, takeObjective } from './plan.js';
 import { bestReading } from './receipt.js';
 import { byLabel, limitState, sum, supplyStatus, weeklyReport } from './report.js';
 import { beginSetup, setupView } from './setup.js';
-import { amountInput, app, confirmDelete, labelName, labelSelect, loadLists, loadSpending, needAmount, objectiveTabs, refresh, reset, scope, state, suggest, walletOf } from './state.js';
+import { amountInput, app, choose, confirmDelete, fillLabels, labelName, labelSelect, loadLists, loadSpending, needAmount, objectivePicker, objectiveTabs, refresh, reset, scope, state, suggest, walletOf } from './state.js';
 import { big, busy, closeSheet, explain, field, form, h, icon, meter, ruled, section, sheet, toast } from './ui.js';
 
 const view = document.querySelector('#view');
@@ -47,7 +47,9 @@ async function saveSpending(rows, { undo = false } = {}) {
   for (const { supply, day } of bought) Object.assign(supply, await db.update('supplies', supply.id, { last_bought: day }));
   await refresh();
   const aside = saved.every((r) => walletOf(r.label_id)?.kind === 'save');
-  const messages = [`${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}.`, ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth))];
+  // Says where it went when that is not the objective on the screen.
+  const elsewhere = scopes(state).find((s) => s.objective.id !== scope().objective.id && s.all(saved).length === saved.length);
+  const messages = [`${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}${elsewhere ? ` in ${elsewhere.name}` : ''}.`, ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth))];
   if (bought.length) messages.push(`Marked as bought: ${bought.map((b) => b.supply.name).join(', ')}.`);
   toast(messages.join(' '), undo && !bought.length && {
     name: 'Undo',
@@ -142,14 +144,23 @@ async function moveMonth(n) {
 // preset is a label to start with, for money set aside.
 function spendingSheet(row, preset) {
   const { input, hint } = amountInput(row?.amount, { required: true });
-  const label = labelSelect(row?.label_id ?? preset);
+  const start = row ?? { label_id: preset ?? null, objective_id: state.objective };
+  let objective = scopes(state).find((s) => s.all([start]).length).objective.id;
+  const label = labelSelect(start.label_id, objective);
   let chosen = Boolean(row ?? preset);
   label.addEventListener('change', () => { chosen = true; });
-  const guess = (e) => { if (!chosen) label.value = suggest(e.target.form.shop.value) ?? suggest(e.target.form.note.value) ?? ''; };
+  const best = (f) => suggest(f.shop.value, scope(objective)) ?? suggest(f.note.value, scope(objective)) ?? '';
+  const guess = (e) => { if (!chosen) label.value = best(e.target.form); };
+  // Another objective has other labels.
+  const picker = objectivePicker(objective, (id) => {
+    objective = id;
+    fillLabels(label, chosen ? label.value : null, id);
+    if (!label.value) { chosen = false; label.value = best(label.form); }
+  });
   sheet(row ? 'Spending details' : preset ? 'Add money set aside' : 'Add spending', form({}, async (f) => {
-    const values = { amount: needAmount(f.amount.value), label_id: label.value || null, spent_on: f.day.value, shop: f.shop.value.trim(), note: f.note.value.trim() };
+    const values = { amount: needAmount(f.amount.value), label_id: label.value || null, objective_id: objective, spent_on: f.day.value, shop: f.shop.value.trim(), note: f.note.value.trim() };
     if (row) {
-      await db.update('spendings', row.id, { ...values, objective_id: walletOf(values.label_id)?.objective_id ?? row.objective_id });
+      await db.update('spendings', row.id, { ...values, objective_id: walletOf(values.label_id)?.objective_id ?? objective });
       if (values.label_id) state.choices = [values, ...state.choices];
       await refresh();
       toast('Changes saved.');
@@ -165,6 +176,7 @@ function spendingSheet(row, preset) {
     closeSheet();
   },
   field('Amount', input, hint),
+  picker,
   field('Label', label),
   field('Date', h('input', { type: 'date', name: 'day', required: true, max: today(), value: row?.spent_on ?? today() })),
   field('Shop or person', h('input', { name: 'shop', maxLength: 120, value: row?.shop ?? '', oninput: guess })),
@@ -199,6 +211,7 @@ function favouritesSheet() {
 const DOUBTS = {
   total: 'I couldn’t find the total. Please check the amount.',
   date: 'I couldn’t find the date, so it is set to today.',
+  days: 'These are from more than one day, but are all saved on the date below. Scan one day at a time to keep them apart.',
   blurry: 'Some of the text was hard to read. Please compare it with the image.',
 };
 
@@ -226,11 +239,13 @@ async function reviewImages(files, index = 0) {
 }
 
 function reviewSheet(title, file, result, next) {
-  const whole = suggest(result.shop) ?? suggest(result.note) ?? null;
-  const lines = result.items.map((i) => ({ ...i, label: suggest(i.name) ?? whole }));
+  let objective = scope().objective.id;
+  const whole = () => suggest(result.shop, scope(objective)) ?? suggest(result.note, scope(objective)) ?? null;
+  const labelFor = (name) => suggest(name, scope(objective)) ?? whole();
+  const lines = result.items.map((i) => ({ ...i, label: labelFor(i.name) }));
   const isList = result.kind === 'list';
   // Split when the items are trustworthy and belong to different labels.
-  let split = isList || (lines.length > 1 && !result.doubts.includes('sum') && new Set(lines.map((l) => l.label)).size > 1);
+  let split = isList || (lines.length > 1 && !result.doubts.includes('sum') && lines.every((l) => l.label) && new Set(lines.map((l) => l.label)).size > 1);
 
   const url = URL.createObjectURL(file);
   const image = h('img', { class: 'preview', alt: 'The image being read', src: url, onload: () => URL.revokeObjectURL(url) });
@@ -239,24 +254,37 @@ function reviewSheet(title, file, result, next) {
     : DOUBTS[d]));
 
   const { input: total, hint: totalHint } = amountInput(result.total);
-  const label = labelSelect(whole ?? (lines.length ? byLabel(lines.map((l) => ({ label_id: l.label, amount: l.amount })))[0].id : null));
+  const mostly = () => whole() ?? (result.items.length ? byLabel(result.items.map((i) => ({ label_id: labelFor(i.name), amount: i.amount })))[0].id : null);
+  const label = labelSelect(mostly(), objective);
   const oneBox = h('div', {}, field(result.kind === 'receipt' ? 'Total' : 'Amount', total, totalHint), field('Label', label));
   const added = h('p', { class: 'hint', 'aria-live': 'polite' });
   const editors = lines.map((line) => {
     const name = h('input', { value: line.name, 'aria-label': 'Item', placeholder: 'Item' });
     const { input } = amountInput(line.amount, { 'aria-label': 'Item amount', placeholder: 'Leave empty to skip' });
-    const select = labelSelect(line.label);
+    const select = labelSelect(line.label, objective);
     return { name, input, select, box: h('div', { class: 'line' }, name, input, select) };
   });
-  const addUp = () => { added.textContent = `These add up to ${formatMoney(editors.reduce((s, e) => s + (parseAmount(e.input.value) ?? 0), 0))}. Clear an amount to leave that item out.`; };
+  // Fees, tax and discounts belong to no item, so each label takes its share.
+  const listed = sum(lines);
+  const between = !isList && listed > 0 && result.total !== null && !result.doubts.includes('sum') ? result.total - listed : 0;
+  const addUp = () => {
+    added.textContent = `These add up to ${formatMoney(editors.reduce((s, e) => s + (parseAmount(e.input.value) ?? 0), 0))}. Clear an amount to leave that item out.`
+      + (between ? ` ${between > 0 ? 'Fees and tax' : 'A discount'} of ${formatMoney(Math.abs(between))} will be shared between the labels.` : '');
+  };
   const linesBox = h('div', {}, added, editors.map((e) => { e.input.addEventListener('input', addUp); return e.box; }));
   addUp();
   const toggle = h('input', { type: 'checkbox', checked: split, onchange: () => { split = toggle.checked; show(); } });
   const show = () => { oneBox.hidden = split; linesBox.hidden = !split; };
   show();
+  const picker = objectivePicker(objective, (id) => {
+    objective = id;
+    fillLabels(label, label.value, id);
+    label.value ||= mostly() ?? '';
+    for (const e of editors) { fillLabels(e.select, e.select.value, id); e.select.value ||= labelFor(e.name.value) ?? ''; }
+  });
 
   sheet(title, image, form({}, async (f) => {
-    const common = { spent_on: f.day.value, source: 'image' };
+    const common = { objective_id: objective, spent_on: f.day.value, source: 'image' };
     const shop = f.shop?.value.trim() ?? '';
     const note = f.note?.value.trim() ?? '';
     let rows;
@@ -266,7 +294,7 @@ function reviewSheet(title, file, result, next) {
       rows = isList
         ? items.map((i) => ({ ...common, shop: i.name.slice(0, 120), note: '', amount: i.amount, label_id: i.label_id }))
         // One spending for each label, with its items as the note.
-        : byLabel(items).map(({ id, amount }) => ({ ...common, shop, amount, label_id: id, note: items.filter((i) => i.label_id === id).map((i) => i.name).filter(Boolean).join(', ').slice(0, 500) }));
+        : byLabel(items).map(({ id, amount }) => ({ ...common, shop, amount: Math.max(1, Math.round(amount * (1 + between / (listed || 1)))), label_id: id, note: items.filter((i) => i.label_id === id).map((i) => i.name).filter(Boolean).join(', ').slice(0, 500) }));
     } else {
       rows = [{ ...common, shop, note, amount: needAmount(total.value, 'the total'), label_id: label.value || null }];
     }
@@ -277,7 +305,7 @@ function reviewSheet(title, file, result, next) {
   !isList && field('Shop or person', h('input', { name: 'shop', maxLength: 120, value: result.shop })),
   field('Date', h('input', { type: 'date', name: 'day', required: true, max: today(), value: result.date ?? today() })),
   !isList && lines.length > 1 && h('label', { class: 'check' }, toggle, 'Split the items by label'),
-  oneBox, linesBox,
+  picker, oneBox, linesBox,
   h('p', { class: 'hint field' }, 'A digit can be misread, so compare the amounts with the image before you confirm.'),
   !isList && !lines.length && field('Note', h('input', { name: 'note', maxLength: 500, value: result.note })),
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: next }, 'Skip'), h('button', { type: 'submit', class: 'main' }, 'Confirm'))));
@@ -286,8 +314,12 @@ function reviewSheet(title, file, result, next) {
 // ---------- Weekly report ----------
 
 function reportView() {
-  const s = scope();
-  const r = weeklyReport({ rows: s.spent(state.weekRows), monthRows: s.spent(state.thisMonth), labels: state.labels, limits: limitsOf(s), fixed: s.fixed, goal: s.objective.weekly_goal, week: state.week, today: today() });
+  const every = scopes(state);
+  const all = state.reportAll && every.length > 1;
+  const one = scope();
+  const s = all ? combine(every) : { ...one, limits: limitsOf(one), goal: one.objective.weekly_goal };
+  const nameOf = (id) => s.labels.find((l) => l.id === id)?.name ?? labelName(id);
+  const r = weeklyReport({ rows: s.spent(state.weekRows), monthRows: s.spent(state.thisMonth), labels: s.labels, limits: s.limits, fixed: s.fixed, goal: s.goal, week: state.week, today: today() });
   const highest = Math.max(...r.days.map((d) => d.amount), 1);
   const picked = r.days.find((d) => d.day === state.pickedDay);
   const change = r.total - r.before;
@@ -295,7 +327,7 @@ function reportView() {
   const move = (n) => busy(null, async () => { state.week = addDays(state.week, n); state.pickedDay = null; await refresh(); });
   const over = limitState(r.total, r.goal) === 'over' ? 'over' : '';
   return [
-    state.objectives.length > 1 && objectiveTabs(),
+    every.length > 1 && objectiveTabs({ all: { on: all, pick: () => { state.reportAll = true; render(); } } }),
     h('h1', {}, 'Weekly report'),
     h('div', { class: 'section month' },
       h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous week', onclick: () => move(-7) }, icon('back')),
@@ -304,12 +336,13 @@ function reportView() {
     big(formatMoney(r.total)),
     r.goal
       ? [meter(r.total, r.goal, over, `${Math.round((r.total / r.goal) * 100)}% of the weekly goal`),
-        h('p', {}, over ? h('b', { class: 'figure over' }, `${formatMoney(r.total - r.goal)} over`) : `${formatMoney(r.goal - r.total)} left`, ` of your ${formatMoney(r.goal)} goal`)]
-      : h('button', { type: 'button', class: 'link', onclick: () => go('budget') }, 'Set a weekly goal'),
+        h('p', {}, over ? h('b', { class: 'figure over' }, `${formatMoney(r.total - r.goal)} over`) : `${formatMoney(r.goal - r.total)} left`, ` of your ${formatMoney(r.goal)} ${all ? 'goals together' : 'goal'}`)]
+      : !all && h('button', { type: 'button', class: 'link', onclick: () => go('budget') }, 'Set a weekly goal'),
     r.hasBefore && h('p', { class: 'soft' }, change === 0 ? 'The same as' : `${formatMoney(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than`, r.running ? ' the same days last week.' : ' the week before.'),
     r.fixedTotal > 0 && h('p', { class: 'soft' }, `Fixed costs of ${formatMoney(r.fixedTotal)} are not counted here.`),
     aside > 0 && h('p', { class: 'soft' }, `You also set aside ${formatMoney(aside)}.`),
     r.count === 0 && h('p', { class: 'empty' }, 'No everyday spending logged in this week.'),
+    all && [section('By objective'), h('ul', { class: 'list' }, every.map((o) => objectiveRow(o, r)))],
     r.tips.length > 0 && [section('Tips for you'), h('ul', { class: 'tips' }, r.tips.map((t) => h('li', {}, t)))],
     r.count > 0 && [section('By day'),
       h('ul', { class: 'bars' }, r.days.map(({ day, amount }) => {
@@ -319,9 +352,21 @@ function reportView() {
       })),
       h('p', { class: 'soft', 'aria-live': 'polite' }, picked ? `${formatDay(picked.day)}: ${formatMoney(picked.amount)}` : 'Tap a day to see its amount.')],
     r.count > 0 && [section('By label'), h('ul', { class: 'list' },
-      r.top.map(({ id, amount }) => ruled({ name: labelName(id), right: formatMoney(amount), sub: `${Math.round((amount / r.total) * 100)}% of the week`, bar: [amount, r.top[0].amount] })))],
-    walletReport(s),
+      r.top.map(({ id, amount }) => ruled({ name: nameOf(id), right: formatMoney(amount), sub: `${Math.round((amount / r.total) * 100)}% of the week`, bar: [amount, r.top[0].amount] })))],
+    all ? every.map((o) => walletReport(o, `${o.name} wallets`)) : walletReport(one),
   ];
+}
+
+// One objective's week in the report over all of them. A tap opens its own.
+function objectiveRow(o, { start, end, total }) {
+  const spent = sum(o.spent(state.weekRows).filter((x) => x.spent_on >= start && x.spent_on <= end && !o.fixed.has(x.label_id)));
+  const goal = o.objective.weekly_goal;
+  const over = limitState(spent, goal) === 'over';
+  return ruled({
+    name: o.name, right: formatMoney(spent), state: over ? 'over' : '', bar: goal === null ? [spent, total] : [spent, goal],
+    sub: goal === null ? `${total ? Math.round((spent / total) * 100) : 0}% of the week, no goal set` : over ? `${formatMoney(spent - goal)} over the ${formatMoney(goal)} goal` : `${formatMoney(goal - spent)} left of the ${formatMoney(goal)} goal`,
+    onclick: () => { choose(o.objective.id); window.scrollTo(0, 0); },
+  });
 }
 
 // ---------- Supplies ----------

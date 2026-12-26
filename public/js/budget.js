@@ -22,7 +22,7 @@ export function budgetView(addToLabel) {
   const save = s.wallets.filter((w) => w.kind === 'save');
   const unset = !s.wallets.some((w) => w.monthly_amount !== null);
   return [
-    objectiveTabs((kind) => beginSetup('objective', kind)),
+    objectiveTabs({ add: (kind) => beginSetup('objective', kind) }),
     h('p', { class: 'lead' }, m.left === null ? `Spent in ${monthName()}` : m.left < 0 ? `Over budget in ${monthName()}` : `Left to spend in ${monthName()}`),
     big(formatMoney(m.left === null ? m.spent : Math.abs(m.left)), 'h1'),
     m.planned !== null && h('p', { class: 'soft' }, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}. ${days === 0 ? 'Last day.' : `${days} ${days === 1 ? 'day' : 'days'} to go.`}`),
@@ -198,7 +198,7 @@ function labelSheet(label, walletId) {
 }
 
 // Planned against actual for each wallet, for the report.
-export function walletReport(s) {
+export function walletReport(s, title = 'Wallets') {
   const rows = [...s.wallets.map((w) => walletRow(s, w))];
-  return rows.length > 0 && [section(`Wallets in ${monthName()}`, 'Left'), h('ul', { class: 'list' }, rows)];
+  return rows.length > 0 && [section(`${title} in ${monthName()}`, 'Left'), h('ul', { class: 'list' }, rows)];
 }
