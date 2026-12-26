@@ -4,7 +4,7 @@ import { plain } from './money.js';
 // (detergent) beats "nuoc". Where a row names several labels, the first one
 // the person has is used.
 const WORDS = {
-  'Food & drink|Eating out|Groceries': 'an sang,an trua,an toi,com,pho,bun,banh mi,tra sua,ca phe,cafe,coffee,cf,highlands,phuc long,starbucks,kfc,lotteria,pizza,lunch,breakfast,dinner,tea,food,restaurant,nha hang,quan an,shopeefood,grabfood,nhau,bia,beer,snack',
+  'Food & drink|Eating out|Meals|Groceries': 'an sang,an trua,an toi,com,pho,bun,banh mi,tra sua,ca phe,cafe,coffee,cf,highlands,phuc long,starbucks,kfc,lotteria,pizza,lunch,breakfast,dinner,tea,food,restaurant,nha hang,quan an,shopeefood,grabfood,nhau,bia,beer,snack,tiep khach',
   'Groceries|Food & drink': 'gao,rau,thit,ca,trung,sua,trai cay,dau an,nuoc mam,mi goi,duong,muoi,sieu thi,winmart,vinmart,bach hoa xanh,bhx,co op,coopmart,big c,go!,lotte mart,aeon,mega market,groceries,grocery,market,cho,rice,eggs,milk,vegetables,fruit,meat',
   'Laundry & home': 'nuoc giat,bot giat,nuoc xa,nuoc rua chen,nuoc lau san,giat ui,giat la,laundry,detergent,giay ve sinh,khan giay,tui rac,dau goi,sua tam,kem danh rang,toilet paper,shampoo,soap,cleaning',
   'Rent|Bills': 'tien nha,tien tro,thue nha,rent',
@@ -43,14 +43,34 @@ const KEYWORDS = Object.entries(WORDS)
 
 const clean = (text) => ` ${plain(text).replace(/[^\p{L}\p{N}!]+/gu, ' ').trim()} `;
 
-// Suggests a label id: first what this person chose before for the same shop
-// or note, then a label named in the text, then the keyword list.
-export function suggestLabel(text, labels, history = []) {
+const keywordIn = (words) => KEYWORDS.find(([word]) => words.includes(` ${word} `))?.[0].length ?? 0;
+
+// What this person chose before: for the same shop or note, else for a shorter
+// one inside this text, so "client coffee" also covers "client coffee with An".
+// A longer keyword wins, so "nuoc giat" is not taken for an earlier "nuoc".
+export function learnedLabel(text, labels, history = []) {
   const words = clean(text);
   if (!words.trim()) return null;
   const known = new Set(labels.map((l) => l.id));
-  const past = history.find((s) => known.has(s.label_id) && [s.shop, s.note].some((t) => t && clean(t) === words));
-  if (past) return past.label_id;
+  let best = null;
+  for (const s of history) {
+    if (!known.has(s.label_id)) continue;
+    for (const past of [s.shop, s.note].filter(Boolean).map(clean)) {
+      if (past === words) return s.label_id;
+      const size = past.trim().length;
+      if (size >= 3 && size > (best?.size ?? 0) && words.includes(past)) best = { size, id: s.label_id };
+    }
+  }
+  return best && best.size >= keywordIn(words) ? best.id : null;
+}
+
+// Suggests a label id: what this person chose before, then a label named in
+// the text, then the keyword list. The newest choice comes first in history.
+export function suggestLabel(text, labels, history = []) {
+  const words = clean(text);
+  if (!words.trim()) return null;
+  const past = learnedLabel(text, labels, history);
+  if (past) return past;
   const named = labels.find((l) => words.includes(clean(l.name)));
   if (named) return named.id;
   for (const [word, names] of KEYWORDS) {

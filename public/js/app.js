@@ -60,10 +60,10 @@ async function saveSpending(rows, { undo = false } = {}) {
 const quickRow = (amount, note, label_id, objective_id) => ({ amount, note: note.slice(0, 500), label_id, objective_id, spent_on: today(), source: 'quick' });
 
 async function quickAdd(text) {
-  // "business 200k ads" goes to Business, whichever objective is open.
-  const { objective, text: rest } = takeObjective(text, state.objectives);
+  // "200k ads for business" goes to Business, whichever objective is open.
+  const objective = takeObjective(text, state.objectives);
   const inside = scope(objective?.id ?? state.objective);
-  const quick = parseQuick(rest);
+  const quick = parseQuick(text);
   if (!quick) throw new Error('Add an amount, such as “45k lunch”.');
   if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
   if (quick.amount > 1e11) throw new Error('That amount is too large. Please check it.');

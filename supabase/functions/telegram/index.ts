@@ -6,9 +6,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boughtSupplies, crossedLimits, eveningMessage, scopes, weekMessage } from '../../../public/js/alerts.js';
 import { addDays, monthStart } from '../../../public/js/dates.js';
-import { suggestLabel } from '../../../public/js/labels.js';
 import { formatMoney, parseQuick } from '../../../public/js/money.js';
-import { limitsOf, scopeOf, takeObjective } from '../../../public/js/plan.js';
+import { limitsOf, placeFor, scopeOf } from '../../../public/js/plan.js';
 import { byLabel, sum } from '../../../public/js/report.js';
 
 const env = (name: string) => Deno.env.get(name) ?? '';
@@ -22,7 +21,8 @@ const HELP = `Send what you spent, such as:
 1tr2 rent
 gạo 5kg 185.000
 
-Start with family or business to log there, such as “business 200k ads”.
+Name family or business to log there, such as “2tr lunch for business”.
+If I pick the wrong label, tap Change label and I'll remember it.
 
 /today shows today's spending
 /week shows this week
@@ -91,9 +91,14 @@ async function link(chat: number, code: string) {
   return say(chat, `✅ Connected.\n\n${HELP}`);
 }
 
-const labelButtons = (id: string, labels: Label[]) => {
-  const buttons = labels.slice(0, 40).map((l) => ({ text: l.name, callback_data: `set:${id}:${l.id.slice(0, 8)}` }));
-  return Array.from({ length: Math.ceil(buttons.length / 2) }, (_, i) => buttons.slice(i * 2, i * 2 + 2));
+// One objective's labels, then a way to the other objectives.
+// deno-lint-ignore no-explicit-any
+const labelButtons = (id: string, data: any, scope: any) => {
+  const pairs = (buttons: unknown[]) => Array.from({ length: Math.ceil(buttons.length / 2) }, (_, i) => buttons.slice(i * 2, i * 2 + 2));
+  return [
+    ...pairs(scope.labels.slice(0, 40).map((l: Label) => ({ text: l.name, callback_data: `set:${id}:${l.id.slice(0, 8)}` }))),
+    ...pairs(scopes(data).filter((s) => s.objective.id !== scope.objective.id).map((s) => ({ text: `${s.name} →`, callback_data: `move:${id}:${s.objective.id.slice(0, 8)}` }))),
+  ];
 };
 // "Essentials · Lunch", with the objective when there are several.
 // deno-lint-ignore no-explicit-any
@@ -105,36 +110,34 @@ function place(data: any, label: any) {
 const savedButtons = (id: string) => [[{ text: 'Change label', callback_data: `pick:${id}` }, { text: 'Undo', callback_data: `undo:${id}` }]];
 
 async function log(chat: number, user: string, messageId: number, text: string) {
-  if (!parseQuick(text)) return say(chat, HELP);
+  const quick = parseQuick(text);
+  if (!quick) return say(chat, HELP);
   const today = vietnamDay(new Date());
   const [{ month, data, settings, supplies }, history] = await Promise.all([
     everything(user, today),
     ask(mine('spendings', user, 'shop,note,label_id').not('label_id', 'is', null).order('created_at', { ascending: false }).limit(300)),
   ]);
-  const named = takeObjective(text, data.objectives);
-  const scope = scopeOf(data, named.objective?.id);
-  const quick = parseQuick(named.text);
-  if (!quick) return say(chat, HELP);
   const amount = Number(quick.amount);
   if (amount < 1000) return say(chat, `Did you mean ${amount}k? Please send it again, such as “${`${amount}k ${quick.note}`.trim()}”.`);
   if (amount > 1e11) return say(chat, 'That amount is too large. Please check it.');
 
+  const { scope, label_id } = placeFor(quick.note, data, history);
   // The id comes from the message, so a message Telegram sends twice is saved once.
   const hash = await sha256(`${chat}:${messageId}`);
   const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-  const row = { id, user_id: user, amount, note: quick.note.slice(0, 500), shop: '', label_id: suggestLabel(quick.note, scope.labels, history), objective_id: scope.objective.id, spent_on: today, source: 'quick' };
+  const row = { id, user_id: user, amount, note: quick.note.slice(0, 500), shop: '', label_id, objective_id: scope.objective.id, spent_on: today, source: 'quick' };
   const { error } = await db.from('spendings').insert(row);
   if (error?.code === '23505') return undefined;
   if (error) throw error;
 
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
-  const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? place(data, label) : 'No label yet'];
+  const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? place(data, label) : `${data.objectives.length > 1 ? `${scope.name} · ` : ''}No label yet`];
   if (settings.alert_limits !== false) lines.push(...crossedLimits(limitsOf(scope), month, [...month, row]).map((l: string) => `⚠️ ${l}`));
   for (const { supply, day } of boughtSupplies(supplies, [row])) {
     await ask(db.from('supplies').update({ last_bought: day }).eq('id', supply.id).eq('user_id', user));
     lines.push(`🧺 ${supply.name} marked as bought.`);
   }
-  return say(chat, lines.join('\n'), label ? savedButtons(id) : [...labelButtons(id, scope.labels), ...savedButtons(id).map((b) => b.slice(1))]);
+  return say(chat, lines.join('\n'), label ? savedButtons(id) : [...labelButtons(id, data, scope), ...savedButtons(id).map((b) => b.slice(1))]);
 }
 
 async function press(query: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } }) {
@@ -157,12 +160,18 @@ async function press(query: { id: string; data?: string; message?: { message_id:
     const [row] = await ask(mine('spendings', user).eq('id', id));
     if (!row) return edit('This was already removed.');
     const scope = scopes(data).find((s) => s.all([row]).length) ?? scopeOf(data);
-    await telegram('editMessageReplyMarkup', { chat_id: chat, message_id: query.message!.message_id, reply_markup: { inline_keyboard: labelButtons(id, scope.labels) } });
+    await telegram('editMessageReplyMarkup', { chat_id: chat, message_id: query.message!.message_id, reply_markup: { inline_keyboard: labelButtons(id, data, scope) } });
+  }
+  if (action === 'move') {
+    // Shows another objective's labels. Nothing changes until one is tapped.
+    const scope = scopes(data).find((s) => s.objective.id?.startsWith(short));
+    if (scope) await telegram('editMessageReplyMarkup', { chat_id: chat, message_id: query.message!.message_id, reply_markup: { inline_keyboard: labelButtons(id, data, scope) } });
   }
   if (action === 'set') {
     const label = data.labels.find((l: Label) => l.id.startsWith(short));
     if (!label) return;
-    const [row] = await ask(db.from('spendings').update({ label_id: label.id }).eq('id', id).eq('user_id', user).select());
+    const home = scopes(data).find((s) => s.labels.some((l: Label) => l.id === label.id));
+    const [row] = await ask(db.from('spendings').update({ label_id: label.id, objective_id: home?.objective.id ?? null }).eq('id', id).eq('user_id', user).select());
     await edit(row ? `✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}\n${place(data, label)}` : 'This was already removed.', row ? savedButtons(id) : []);
   }
 }

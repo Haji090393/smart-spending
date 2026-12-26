@@ -1,6 +1,7 @@
 // Objectives, wallets and labels: the suggested set, and the sums over it.
 // Shared by the app and the Telegram bot.
 import { addMonths } from './dates.js';
+import { learnedLabel, suggestLabel } from './labels.js';
 import { plain } from './money.js';
 import { limitState, sum } from './report.js';
 
@@ -37,7 +38,7 @@ export const TEMPLATES = {
   ),
   // Businesses differ too much for a useful split.
   business: wallets(
-    ['Operations', 'spend', null, 'Rent!, Bills!, Transport, Repairs'],
+    ['Operations', 'spend', null, 'Rent!, Bills!, Meals, Transport, Repairs'],
     ['Stock', 'spend', null, 'Goods, Packaging, Shipping'],
     ['Marketing', 'spend', null, 'Ads, Content, Events?'],
     ['People', 'spend', null, 'Salaries!, Freelancers'],
@@ -122,15 +123,44 @@ export function targetPlan({ target, saved, rate, today }) {
   return { left, months, by: months ? addMonths(today, months) : null, blocks: rate > 0 ? Math.ceil(target / rate) : null };
 }
 
-const NAMES = { personal: 'personal', 'ca nhan': 'personal', family: 'family', 'gia dinh': 'family', business: 'business', 'kinh doanh': 'business' };
+// The ways to name an objective. "company" could be part of a shop's name, so
+// it only counts after "for".
+const NAMES = {
+  personal: 'personal|ca nhan', family: 'family|gia dinh', business: 'business|kinh doanh',
+};
+const AFTER_FOR = { business: 'company|cong ty|cty', family: 'nha', personal: 'me|myself|minh' };
+const FOR = 'for|cho';
+const NOT_NAMES = /\b(family mart|business class|personal trainer)\b/g;
+const flat = (text) => plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-// "business 200k ads" goes to Business, if the person has that objective.
+// Finds the objective a message names, wherever it is: "business 200k ads" or
+// "2tr lunch for business". One the person doesn't have is ignored.
 export function takeObjective(text, objectives) {
-  const words = String(text).trim().split(/\s+/);
-  for (const n of [2, 1]) {
-    const kind = NAMES[plain(words.slice(0, n).join(' ')).replace(/^#/, '')];
-    const objective = kind && words.length > n && objectives.find((o) => o.kind === kind);
-    if (objective) return { objective, text: words.slice(n).join(' ') };
+  const words = flat(text).replace(NOT_NAMES, ' ');
+  const at = (kind) => {
+    const spots = [`\\b(?:${FOR})(?: my| the)? (?:${NAMES[kind]}|${AFTER_FOR[kind]})\\b`, `\\b(?:${NAMES[kind]})\\b`].map((p) => words.search(new RegExp(p)));
+    // "for business" says more than the word alone.
+    return spots[0] >= 0 ? spots[0] : spots[1] >= 0 ? 1000 + spots[1] : Infinity;
+  };
+  const [first] = objectives.map((o) => ({ o, at: at(o.kind) })).filter((x) => x.at < Infinity).sort((a, b) => a.at - b.at);
+  return first?.o ?? null;
+}
+
+// Where a spending belongs: the objective it names, else what was chosen
+// before for the same words, else the main objective, else any that fits.
+export function placeFor(note, data, history = []) {
+  const named = takeObjective(note, data.objectives);
+  if (named) {
+    const scope = scopeOf(data, named.id);
+    return { scope, label_id: suggestLabel(note, scope.labels, history) };
   }
-  return { objective: null, text: String(text).trim() };
+  const main = scopeOf(data);
+  const all = [main, ...[...data.objectives].sort(byPosition).slice(1).map((o) => scopeOf(data, o.id))];
+  const known = learnedLabel(note, all.flatMap((s) => s.labels), history);
+  if (known) return { scope: all.find((s) => s.labels.some((l) => l.id === known)), label_id: known };
+  for (const scope of all) {
+    const label_id = suggestLabel(note, scope.labels);
+    if (label_id) return { scope, label_id };
+  }
+  return { scope: main, label_id: null };
 }

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
-import { suggestLabel } from '../public/js/labels.js';
-import { TEMPLATES, limitsOf, monthOf, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
+import { learnedLabel, suggestLabel } from '../public/js/labels.js';
+import { TEMPLATES, limitsOf, monthOf, placeFor, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
 import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
@@ -50,13 +50,36 @@ test('the suggested split, weekly goal and target dates add up', () => {
   assert.equal(targetPlan({ target: 10, saved: 0, rate: 0, today: TODAY }).by, null);
 });
 
-test('a message can name its objective, in English or Vietnamese', () => {
-  const pick = (text) => { const r = takeObjective(text, PLAN.objectives); return [r.objective?.id ?? null, r.text]; };
-  assert.deepEqual(pick('business 200k ads'), ['B', '200k ads']);
-  assert.deepEqual(pick('Kinh doanh 200k quảng cáo'), ['B', '200k quảng cáo']);
-  assert.deepEqual(pick('family 200k dinner'), [null, 'family 200k dinner']); // not set up
-  assert.deepEqual(pick('200k business lunch'), [null, '200k business lunch']);
-  assert.deepEqual(pick('business'), [null, 'business']);
+test('a message can name its objective anywhere, in English or Vietnamese', () => {
+  const pick = (text) => takeObjective(text, PLAN.objectives)?.id ?? null;
+  for (const text of ['business 200k ads', 'Kinh doanh 200k quảng cáo', '2tr lunch for business', 'lunch for my business 2tr', '200k business lunch', '#business 50k', '300k ăn trưa cho công ty', 'personal laptop for business 2tr']) assert.equal(pick(text), 'B', text);
+  for (const text of ['family 200k dinner', '200k lunch', '3tr business class', '500k tiền điện công ty', '45k businesslike']) assert.equal(pick(text), null, text);
+  const both = [...PLAN.objectives, { id: 'F', kind: 'family', position: 2 }];
+  assert.equal(takeObjective('35k family mart', both), null);
+  assert.equal(takeObjective('500k ăn tối cho gia đình', both).id, 'F');
+});
+
+test('spending goes to the right objective and label, and corrections are remembered', () => {
+  const objectives = ['personal', 'family', 'business'].map((kind, position) => ({ id: kind, kind, position }));
+  const wallets = objectives.flatMap((o) => TEMPLATES[o.kind].map((w, position) => ({ id: `${o.id}/${w.name}`, objective_id: o.id, name: w.name, kind: w.kind, position })));
+  const labels = objectives.flatMap((o) => TEMPLATES[o.kind].flatMap((w) => w.labels.map((l, position) => ({ id: `${o.id}/${w.name}/${l.name}`, name: l.name, wallet_id: `${o.id}/${w.name}`, position }))));
+  const pick = (note, history) => { const p = placeFor(note, { objectives, wallets, labels }, history); return p.label_id ?? p.scope.objective.id; };
+  assert.equal(pick('lunch for business'), 'business/Operations/Meals');
+  assert.equal(pick('grab for business'), 'business/Operations/Transport');
+  assert.equal(pick('lunch'), 'personal/Essentials/Food & drink');
+  assert.equal(pick('facebook ads'), 'business/Marketing/Ads'); // only Business has it
+  assert.equal(pick('xyz for business'), 'business');
+  assert.equal(pick('xyz'), 'personal');
+  const chose = (note, label_id) => ({ shop: '', note, label_id });
+  // A correction moves the same words, also inside a longer note.
+  const moved = [chose('client coffee', 'business/Operations/Meals'), chose('client coffee', 'personal/Essentials/Food & drink')];
+  assert.equal(pick('client coffee', moved), 'business/Operations/Meals');
+  assert.equal(pick('client coffee with An', moved), 'business/Operations/Meals');
+  assert.equal(pick('coffee', moved), 'personal/Essentials/Food & drink');
+  // Naming the objective teaches nothing about the words alone.
+  assert.equal(pick('lunch', [chose('lunch for business', 'business/Operations/Meals')]), 'personal/Essentials/Food & drink');
+  // A longer keyword beats a shorter earlier choice.
+  assert.equal(learnedLabel('nước giặt', labels, [chose('nước', 'personal/Essentials/Bills')]), null);
 });
 
 test('the Telegram week keeps objectives, fixed costs and savings apart', () => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Telegram labelling (26 December 2026)
+
+- A message can name its objective anywhere: `2tr lunch for business` goes to Business.
+- Business has a Meals label in Operations. Needs migration `0005_business_meals`.
+- Change label in Telegram can also move a spending to another objective, and the choice is remembered for the same words.
+- A spending that names no objective, and fits no label in the main one, goes to another objective with a fitting label, such as Ads in Business.
+
 ## 2.0.1 (26 December 2026)
 
 - Telegram can be connected in three ways: the app, the browser, or a message to copy. The page notices the connection by itself.
