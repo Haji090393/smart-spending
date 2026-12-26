@@ -1,5 +1,12 @@
 # Changelog
 
+## Payments from iPhone notifications (not released)
+
+- `/auto` in Telegram gives the steps and a private key for an iPhone shortcut (iOS 27 or later) that sends payment notifications to the bot. `/auto_off` stops it.
+- Fixed rules read Techcombank and Grab. MSB, Be and other apps are read when their text follows a common format, and the bot says so when it can't.
+- A payment announced by both a bank and Grab is saved once. When it isn't clear, the bot asks first. Money coming in is never saved, and a possible refund is pointed out.
+- Needs migration `0006_payments`. The website does not change.
+
 ## Telegram labelling (26 December 2026)
 
 - A message can name its objective anywhere: `2tr lunch for business` goes to Business.

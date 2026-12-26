@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
 import { learnedLabel, suggestLabel } from '../public/js/labels.js';
 import { TEMPLATES, limitsOf, monthOf, placeFor, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
+import { readPayment } from '../public/js/payments.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
 import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
@@ -234,4 +235,24 @@ test('the evening message follows the settings and stays quiet otherwise', () =>
   assert.match(eveningMessage({ ...all, rows: [], supplies: [] }), /^📝 Nothing logged today/);
   assert.equal(eveningMessage({ ...all, settings: {} }), '');
   assert.match(eveningMessage({ ...all, today: '2026-12-27', supplies: [] }), /📊 This week: 90\.000đ\n10\.000đ left of your 100\.000đ goal/);
+});
+
+test('payment notifications: spending, money in, holds and offers', () => {
+  const read = (app, title, text) => { const r = readPayment({ app, title, text }); return [r.kind, r.amount, r.note, r.names.join()]; };
+  const bank = (title, note) => read('Techcombank', title, `Tài khoản: 19000000000001\nSố dư: VND 2,350,000\n${note}`);
+  assert.deepEqual(bank('- VND 45,000', 'THANH TOAN QUA MOCA SO THE 400000...1111 NGAY 26/12/2026 APPCODE 123456'), ['out', 45000, 'Grab', 'grab']);
+  assert.deepEqual(bank('- VND 1,250,000', 'NGUYEN VAN A tien com FT26360123456789'), ['out', 1250000, 'NGUYEN VAN A tien com', '']);
+  assert.deepEqual(bank('+ VND 500,000', 'NGUYEN VAN A TRANSFER-261226- 07:56:37').slice(0, 2), ['in', 500000]);
+  assert.deepEqual(read('Grab', 'Your GrabFood order has been confirmed', 'VND 45.000 has been charged to your card 1111. We’ve sent your order to the restaurant.'), ['out', 45000, 'GrabFood', '']);
+  assert.deepEqual(read('Grab', 'VND 58.000 was charged to your card', "You'll be refunded if your booking is unsuccessful. Hang tight as we get you a ride!"), ['out', 58000, 'Grab ride', '']);
+  assert.deepEqual(read('com.grabtaxi.iphone', 'Grab', 'Your MoMo has been charged VND 73.000 for booking A-ABC123.'), ['out', 73000, 'Grab', 'momo']);
+  const kind = (...args) => read(...args)[0];
+  assert.equal(kind('Grab', '₫70000.00 is currently on hold', "You'll only be charged the final amount once the service is complete."), 'ignore');
+  assert.equal(kind('Grab', 'You earned 100 GrabCoins from your ride', 'Check out the catalogue'), 'ignore');
+  assert.equal(kind('Grab', 'Giảm ngay 50.000đ', 'Đặt GrabFood hôm nay'), 'ignore');
+  assert.equal(kind('Techcombank', 'Mã OTP 123456', 'Giao dịch - VND 45,000'), 'ignore');
+  assert.equal(kind('Techcombank', '- VND 45,000', 'Giao dịch không thành công'), 'ignore');
+  assert.deepEqual(read('MSB', 'MSB', 'TK 0123xxx789 -45,000VND luc 12:05. So du 2,350,000VND. ND: tra tien an').slice(0, 3), ['out', 45000, 'tra tien an']);
+  assert.equal(kind('Be', 'Chuyến đi hoàn tất', 'Tổng cộng 52.000đ'), 'unsure');
+  assert.equal(readPayment({ app: 'Techcombank', title: '- VND 300,000', text: 'Số dư: VND 1,000\nNAP TIEN VAO VI MOMO' }).topUp, true);
 });

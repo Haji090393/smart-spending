@@ -33,6 +33,10 @@ There is no bundler. `npm run build` copies the library files into `public/vendo
 
 `supabase/functions/telegram` answers the bot and imports the app's own rules from `public/js`. It needs the secret `TELEGRAM_BOT_TOKEN` and must be deployed with JWT checks off, because it checks its own secrets. To connect a chat, log in, tap the bell on the Spending screen and follow the steps. After the first deploy, or after changing the token, run `select private.call_telegram('setup')` in the database. To see whether Telegram is delivering messages, run it with `'status'`.
 
+### Payments from iPhone notifications
+
+Send `/auto` to the bot for the steps. A shortcut on the phone (iOS 27 or later) sends the notifications of the chosen apps to `/telegram/payment` with a private key. `public/js/payments.js` reads them with fixed rules, and `log_payment` in the database saves each payment once, even when a bank and Grab both announce it. The text itself is not stored.
+
 ## Libraries
 
 | Library | Version | Used for |

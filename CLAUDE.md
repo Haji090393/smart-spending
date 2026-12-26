@@ -28,6 +28,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
 - Deleting a label or a wallet never deletes spending.
 - Images are read on the device and never uploaded.
+- The text of a phone notification is read and then dropped. It is never stored or written to the logs.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
 - Text goes on the page through `h()` in `ui.js`, never as HTML.
@@ -39,6 +40,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/js/plan.js` | Objectives, wallets, the suggested sets, and the sums. Shared with the bot |
 | `public/js/report.js`, `alerts.js` | Weekly report, limits, evening message. Shared with the bot |
 | `public/js/money.js`, `dates.js`, `labels.js` | Reading amounts, dates, label suggestions by keyword. Shared with the bot |
+| `public/js/payments.js` | Reading payment notifications. Used by the bot |
 | `public/js/state.js` | What the app knows, loading, shared inputs |
 | `public/js/app.js` | Spending, report, supplies, alerts, login, navigation |
 | `public/js/budget.js`, `setup.js` | Budget screen, first-time setup |
@@ -67,6 +69,8 @@ Pushing to GitHub releases nothing. The site and the bot are both pinned to a co
 1. **Database:** apply new files in `supabase/migrations`. Keep them safe for the version that is still live.
 2. **Bot:** deploy the function `telegram` with JWT checks off. Its `index.ts` is one line that imports `supabase/functions/telegram/index.ts` from `raw.githubusercontent.com` at the full commit id.
 3. **Site:** create a Vercel production deployment from two files. `vercel.json` is the one in this repository. `package.json` has a `build` script that clones this repository, checks out the full commit id, runs `npm ci && npm run build`, and copies `public` up one level.
+
+After a change to the bot's command menu, run `select private.call_telegram('setup')`.
 
 To check the bot, run `select private.call_telegram('status')` in the database, then read the newest row of `net._http_response`. It shows whether Telegram is delivering. No errors and nothing pending means the messages are going to another chat.
 

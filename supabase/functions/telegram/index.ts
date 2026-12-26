@@ -3,10 +3,12 @@
 //   /telegram/evening  the daily message, called by the database schedule
 //   /telegram/setup    tells Telegram where to send messages; run once
 //   /telegram/status   what Telegram says about its deliveries to this bot
+//   /telegram/payment  a payment notification, sent by the person's phone
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boughtSupplies, crossedLimits, eveningMessage, scopes, weekMessage } from '../../../public/js/alerts.js';
 import { addDays, monthStart } from '../../../public/js/dates.js';
 import { formatMoney, parseQuick } from '../../../public/js/money.js';
+import { appOf, readPayment } from '../../../public/js/payments.js';
 import { limitsOf, placeFor, scopeOf } from '../../../public/js/plan.js';
 import { byLabel, sum } from '../../../public/js/report.js';
 
@@ -26,6 +28,7 @@ If I pick the wrong label, tap Change label and I'll remember it.
 
 /today shows today's spending
 /week shows this week
+/auto logs payments from your iPhone's notifications
 
 To scan a receipt, open ${APP}`;
 
@@ -109,13 +112,17 @@ function place(data: any, label: any) {
 }
 const savedButtons = (id: string) => [[{ text: 'Change label', callback_data: `pick:${id}` }, { text: 'Undo', callback_data: `undo:${id}` }]];
 
+// The latest choices, used to suggest a label.
+const choices = (user: string) =>
+  ask(mine('spendings', user, 'shop,note,label_id').not('label_id', 'is', null).order('created_at', { ascending: false }).limit(300));
+
 async function log(chat: number, user: string, messageId: number, text: string) {
   const quick = parseQuick(text);
   if (!quick) return say(chat, HELP);
   const today = vietnamDay(new Date());
   const [{ month, data, settings, supplies }, history] = await Promise.all([
     everything(user, today),
-    ask(mine('spendings', user, 'shop,note,label_id').not('label_id', 'is', null).order('created_at', { ascending: false }).limit(300)),
+    choices(user),
   ]);
   const amount = Number(quick.amount);
   if (amount < 1000) return say(chat, `Did you mean ${amount}k? Please send it again, such as “${`${amount}k ${quick.note}`.trim()}”.`);
@@ -130,6 +137,15 @@ async function log(chat: number, user: string, messageId: number, text: string) 
   if (error?.code === '23505') return undefined;
   if (error) throw error;
 
+  await confirm(chat, user, row, { month, data, settings, supplies });
+  return undefined;
+}
+
+// Tells the person what was saved, with the limits it crossed and the supplies
+// it bought. Returns the id of the message.
+// deno-lint-ignore no-explicit-any
+async function confirm(chat: number, user: string, row: any, { month, data, settings, supplies }: any): Promise<number | undefined> {
+  const scope = scopeOf(data, row.objective_id);
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
   const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? place(data, label) : `${data.objectives.length > 1 ? `${scope.name} · ` : ''}No label yet`];
   if (settings.alert_limits !== false) lines.push(...crossedLimits(limitsOf(scope), month, [...month, row]).map((l: string) => `⚠️ ${l}`));
@@ -137,7 +153,115 @@ async function log(chat: number, user: string, messageId: number, text: string) 
     await ask(db.from('supplies').update({ last_bought: day }).eq('id', supply.id).eq('user_id', user));
     lines.push(`🧺 ${supply.name} marked as bought.`);
   }
-  return say(chat, lines.join('\n'), label ? savedButtons(id) : [...labelButtons(id, data, scope), ...savedButtons(id).map((b) => b.slice(1))]);
+  const sent = await say(chat, lines.join('\n'), label ? savedButtons(row.id) : [...labelButtons(row.id, data, scope), ...savedButtons(row.id).map((b) => b.slice(1))]);
+  return sent.result?.message_id;
+}
+
+// Payments from the phone's notifications -----------------------------------
+
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function connectPhone(chat: number, user: string) {
+  const key = newKey();
+  await ask(db.from('payment_keys').upsert({ user_id: user, key_hash: await sha256(key), created_at: new Date().toISOString(), used_at: null }));
+  const address = `${env('SUPABASE_URL')}/functions/v1/telegram/payment`;
+  return say(chat, `Log payments from your iPhone's notifications. You need iOS 27 or later.
+
+1. In Shortcuts, tap +, then Edit > Automation > Notification. Choose your bank, Grab and Be apps. Leave the text filters empty.
+2. Add the action Get Contents of URL and paste the address (first button below).
+3. In that action, set Method to POST and Request Body to JSON. Add five Text fields:
+• key: paste your key (second button)
+• app: the notification's App
+• title: the notification's Title
+• subtitle: the notification's Subtitle
+• text: the notification's Body
+4. Turn off Confirm Before Run. In the shortcut's Info > Privacy, turn on Allow Running When Locked. If your iPhone asks about the connection, choose Always Allow.
+
+I'll write here when the first notification arrives.
+
+Every notification from the apps you choose is sent to Smart Spending. Only the amount and a short description are kept. Login codes, offers and money coming in are not saved as spending.
+
+Keep the key private. Send /auto again for a new key, or /auto_off to stop.`, [
+    [{ text: 'Copy the address', copy_text: { text: address } }],
+    [{ text: 'Copy your key', copy_text: { text: key } }],
+  ]);
+}
+
+// deno-lint-ignore no-explicit-any
+async function payment(body: any) {
+  const key = typeof body?.key === 'string' ? body.key.trim() : '';
+  const [found] = /^[0-9a-f]{48}$/.test(key) ? await ask(db.from('payment_keys').select('user_id,used_at').eq('key_hash', await sha256(key))) : [];
+  if (!found) return Response.json({ ok: false, problem: 'Unknown key' }, { status: 401 });
+  const user: string = found.user_id;
+  const chat = (await ask(mine('telegram_accounts', user, 'chat_id').maybeSingle()))?.chat_id;
+  const tell = (text: string, buttons?: unknown[][]) => (chat ? say(chat, text, buttons) : undefined);
+  await ask(db.from('payment_keys').update({ used_at: new Date().toISOString() }).eq('user_id', user));
+  if (!found.used_at) await tell("📱 Your iPhone is connected. Payments from its notifications will show up here.");
+  try {
+    await savePayment(user, chat, body, tell);
+  } catch (error) {
+    console.error('payment', error);
+    await tell(`A notification from ${appOf(body.app).name} could not be saved. If you paid something, send it like “45k lunch”.`);
+    return Response.json({ ok: false, problem: 'Not saved' }, { status: 500 });
+  }
+  return Response.json({ ok: true });
+}
+
+// deno-lint-ignore no-explicit-any
+async function savePayment(user: string, chat: number | undefined, body: any, tell: (text: string, buttons?: unknown[][]) => unknown) {
+  const part = (name: string) => String(body[name] ?? '').slice(0, 2000);
+  const notification = { app: part('app'), title: part('title'), subtitle: part('subtitle'), text: part('text') };
+  const read = readPayment(notification);
+  if (read.kind === 'ignore') return;
+  if (read.kind === 'unsure') {
+    await tell(`${read.app.name} sent a notification with an amount that I can't read. If you paid something, send it like “45k lunch”.`);
+    return;
+  }
+  const today = vietnamDay(new Date());
+  const [all, history] = await Promise.all([everything(user, today), choices(user)]);
+  const { scope, label_id } = placeFor(read.note, all.data, history);
+  const row = { amount: read.amount, note: read.note, shop: '', label_id, objective_id: scope.objective.id, spent_on: today };
+  const saved = await ask(db.rpc('log_payment', {
+    p_user: user, p_app: read.app.key, p_in: read.kind === 'in', p_amount: read.amount, p_names: read.names,
+    p_fingerprint: await sha256(Object.values(notification).join('\n')), p_better: !read.app.bank, p_top_up: read.topUp,
+    p_note: row.note, p_label: label_id, p_objective: scope.objective.id, p_day: today,
+  }));
+  const amount = formatMoney(read.amount);
+
+  if (saved.result === 'in' && saved.twin) {
+    await tell(`${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.`, [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }]]);
+  }
+  if (saved.result === 'same' && saved.changed && chat && saved.message_id) await redraw(chat, user, saved.message_id, saved.twin, all.data);
+  if (saved.result === 'asked') {
+    const other = saved.app ? appOf(saved.app).name : '';
+    // deno-lint-ignore no-explicit-any
+    const why = ({
+      app: `${other} just showed the same amount. Is this another payment?`,
+      transfer: `The same amount just came into ${other}. Is this a spending?`,
+      typed: 'You logged the same amount a short while ago. Is this another payment?',
+      top_up: 'This looks like money moved to your e-wallet. Is it a spending?',
+    } as any)[saved.reason];
+    await tell(`${amount} · ${read.note}, from ${read.app.name}\n${why}`, [[{ text: 'Yes, save it', callback_data: `add:${saved.id}` }, { text: 'No', callback_data: `skip:${saved.id}` }]]);
+  }
+  if (saved.result === 'saved' && chat) {
+    const message_id = await confirm(chat, user, { ...row, id: saved.id }, all);
+    if (!message_id) return;
+    await ask(db.from('payments').update({ message_id }).eq('id', saved.id).eq('user_id', user));
+    // Another app may have described it better while the message was on its way.
+    const [now] = await ask(mine('spendings', user).eq('id', saved.id));
+    if (now && now.note !== row.note) await redraw(chat, user, message_id, saved.id, all.data);
+  }
+}
+
+// deno-lint-ignore no-explicit-any
+async function redraw(chat: number, user: string, message_id: number, id: string, data: any) {
+  const [row] = await ask(mine('spendings', user).eq('id', id));
+  if (!row) return;
+  const label = data.labels.find((l: Label) => l.id === row.label_id);
+  await telegram('editMessageText', {
+    chat_id: chat, message_id, text: `✅ ${formatMoney(row.amount)} · ${row.note}\n${label ? place(data, label) : 'No label yet'}`,
+    reply_markup: { inline_keyboard: savedButtons(id) },
+  });
 }
 
 async function press(query: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } }) {
@@ -154,7 +278,18 @@ async function press(query: { id: string; data?: string; message?: { message_id:
     await edit(gone ? `↩️ Removed ${formatMoney(gone.amount)}${gone.note ? ` · ${gone.note}` : ''}` : 'This was already removed.');
     return;
   }
+  if (action === 'skip') return edit('Not saved.');
   const data = await planOf(user);
+  if (action === 'add') {
+    const [waiting] = await ask(mine('payments', user).eq('id', id).eq('state', 'asked'));
+    if (!waiting) return edit('This is no longer waiting. If it is missing, send it like “45k lunch”.');
+    const known = data.labels.some((l: Label) => l.id === waiting.label_id);
+    const row = { id, user_id: user, amount: waiting.amount, note: waiting.note, label_id: known ? waiting.label_id : null, objective_id: scopeOf(data, waiting.objective_id).objective.id, spent_on: vietnamDay(new Date(waiting.created_at)), source: 'quick' };
+    const { error } = await db.from('spendings').insert(row);
+    if (error && error.code !== '23505') throw error;
+    await ask(db.from('payments').update({ state: 'saved' }).eq('id', id).eq('user_id', user));
+    return redraw(chat, user, query.message!.message_id, id, data);
+  }
   if (action === 'pick') {
     // Offers the labels of the objective this spending belongs to.
     const [row] = await ask(mine('spendings', user).eq('id', id));
@@ -191,6 +326,11 @@ async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
   const user = await owner(chat);
   if (!user) return say(chat, `This chat isn't connected yet. Open ${APP}, log in, tap the bell on the Spending screen, then copy the message shown there and send it here.`);
   if (message.photo || message.document) return say(chat, `I can't read images here. To scan one on your phone, open ${APP}`);
+  if (text === '/auto') return connectPhone(chat, user);
+  if (text === '/auto_off') {
+    await ask(db.from('payment_keys').delete().eq('user_id', user));
+    return say(chat, 'Stopped. Notifications from your iPhone are no longer saved. You can also delete the shortcut.');
+  }
   if (text === '/today' || text === '/week') {
     const today = vietnamDay(new Date());
     const all = await everything(user, today);
@@ -236,7 +376,7 @@ async function evening() {
 async function setup() {
   const me = await telegram('getMe', {});
   const hook = await telegram('setWebhook', { url: `${env('SUPABASE_URL')}/functions/v1/telegram`, secret_token: await webhookSecret(), allowed_updates: ['message', 'callback_query'] });
-  await telegram('setMyCommands', { commands: [{ command: 'today', description: "Today's spending" }, { command: 'week', description: 'This week' }, { command: 'help', description: 'How to log spending' }] });
+  await telegram('setMyCommands', { commands: [{ command: 'today', description: "Today's spending" }, { command: 'week', description: 'This week' }, { command: 'auto', description: 'Log payments from iPhone notifications' }, { command: 'help', description: 'How to log spending' }] });
   return { bot: me.result?.username ?? null, ok: Boolean(me.ok && hook.ok), problem: me.description ?? (hook.ok ? undefined : hook.description) };
 }
 
@@ -255,6 +395,7 @@ Deno.serve(async (request) => {
     if (!allowed) return new Response('Forbidden', { status: 403 });
     return Response.json(await { evening, setup, status }[route]());
   }
+  if (route === 'payment') return payment(await request.json().catch(() => null));
   if (request.headers.get('x-telegram-bot-api-secret-token') !== await webhookSecret()) return new Response('Forbidden', { status: 403 });
   const update = await request.json();
   try {
