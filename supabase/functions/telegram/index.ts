@@ -211,6 +211,10 @@ async function payment(body: any) {
 async function savePayment(user: string, chat: number | undefined, body: any, tell: (text: string, buttons?: unknown[][]) => unknown) {
   const part = (name: string) => String(body[name] ?? '').slice(0, 2000);
   const notification = { app: part('app'), title: part('title'), subtitle: part('subtitle'), text: part('text') };
+  if (!`${notification.title}${notification.subtitle}${notification.text}`.trim()) {
+    await tell('A notification arrived without its text. In the shortcut, check that title and text use the notification\'s Title and Body, and that your bank app shows previews in Settings > Notifications.');
+    return;
+  }
   const read = readPayment(notification);
   if (read.kind === 'ignore') return;
   if (read.kind === 'unsure') {
