@@ -6,7 +6,7 @@ import { extname, join, normalize } from 'node:path';
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.gz': 'application/octet-stream',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.gz': 'application/octet-stream', '.woff2': 'font/woff2',
   '.webmanifest': 'application/manifest+json',
 };
 const { SUPABASE_URL, SUPABASE_KEY, PORT = 4173 } = process.env;

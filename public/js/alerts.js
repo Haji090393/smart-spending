@@ -1,21 +1,26 @@
 // Rules shared by the app and the Telegram bot.
 import { formatMoney, plain } from './money.js';
-import { limitState, sum, supplyStatus, weeklyReport } from './report.js';
-import { monthStart } from './dates.js';
+import { supplyStatus, weeklyReport } from './report.js';
+import { addDays, monthStart, weekStart } from './dates.js';
+import { limitsOf, scopeOf, spentOf, stateOf } from './plan.js';
 
-// One line for each label that went past 80% or 100% of its limit between
-// two lists of this month's spending.
-export function crossedLimits(labels, before, after) {
-  const spentIn = (rows, id) => sum(rows.filter((r) => r.label_id === id));
-  return labels.flatMap((l) => {
-    const spent = spentIn(after, l.id);
-    const now = limitState(spent, l.monthly_limit);
-    if (!['near', 'over'].includes(now) || now === limitState(spentIn(before, l.id), l.monthly_limit)) return [];
+// One line for each wallet or label that went past 80% or 100% of its limit
+// between two lists of this month's spending.
+export function crossedLimits(limits, before, after) {
+  return limits.flatMap((l) => {
+    const spent = spentOf(l, after);
+    const now = stateOf(l, spent);
+    if (!['near', 'over'].includes(now) || now === stateOf(l, spentOf(l, before))) return [];
     return now === 'over'
-      ? `${l.name} is ${formatMoney(spent - l.monthly_limit)} over its limit.`
-      : `${l.name} is at ${Math.round((spent / l.monthly_limit) * 100)}% of its limit.`;
+      ? `${l.name} is ${formatMoney(spent - l.limit)} over its limit.`
+      : `${l.name} is at ${Math.round((spent / l.limit) * 100)}% of its limit.`;
   });
 }
+
+// Every objective, the main one first.
+export const scopes = (data) => (data.objectives.length
+  ? [...data.objectives].sort((a, b) => a.position - b.position).map((o) => scopeOf(data, o.id))
+  : [scopeOf(data)]);
 
 // Supplies named by a spending, such as "gạo", with the day they were bought.
 export function boughtSupplies(supplies, rows) {
@@ -29,14 +34,16 @@ export function boughtSupplies(supplies, rows) {
 // The evening Telegram message, or '' when there is nothing to say. rows
 // cover this month and the last two weeks; loggedToday says which rows were
 // added today.
-export function eveningMessage({ rows, loggedToday, labels, settings, supplies, today }) {
+export function eveningMessage({ rows, loggedToday, data, settings, supplies, today }) {
+  const all = scopes(data);
+  const named = (scope, line) => (all.length > 1 ? `${scope.name}: ${line}` : line);
   const parts = [];
   const month = rows.filter((r) => r.spent_on >= monthStart(today) && r.spent_on <= today);
   if (settings.alert_evening && !rows.some((r) => r.spent_on === today)) {
     parts.push('📝 Nothing logged today. If you spent something, send it like “45k lunch”.');
   }
   if (settings.alert_limits) {
-    const lines = crossedLimits(labels, month.filter((r) => !loggedToday(r)), month);
+    const lines = all.flatMap((s) => crossedLimits(limitsOf(s), month.filter((r) => !loggedToday(r)), month).map((line) => named(s, line)));
     if (lines.length) parts.push(`⚠️ ${lines.join('\n')}`);
   }
   if (settings.alert_supplies) {
@@ -44,14 +51,26 @@ export function eveningMessage({ rows, loggedToday, labels, settings, supplies, 
     const due = supplies.map((s) => ({ s, status: supplyStatus(s, today) })).filter(({ status }) => status.days <= 0 && status.days % 3 === 0);
     if (due.length) parts.push(`🧺 Time to restock:\n${due.map(({ s, status }) => `• ${s.name} (${status.text.toLowerCase()})`).join('\n')}`);
   }
-  if (settings.alert_weekly && new Date(`${today}T00:00:00Z`).getUTCDay() === 0) parts.push(weekMessage({ rows, monthRows: month, labels, settings, today }));
+  if (settings.alert_weekly && new Date(`${today}T00:00:00Z`).getUTCDay() === 0) parts.push(weekMessage({ rows, monthRows: month, data, today }));
   return parts.join('\n\n');
 }
 
-export function weekMessage({ rows, monthRows, labels, settings, today }) {
-  const r = weeklyReport({ rows, monthRows, labels, settings, week: today, today });
-  const lines = [`📊 This week: ${formatMoney(r.total)}`];
+export function weekMessage({ rows, monthRows, data, today }) {
+  const start = weekStart(today);
+  const all = scopes(data);
+  // Other objectives only appear in a week they were used.
+  return all.filter((s, i) => !i || s.all(rows).some((r) => r.spent_on >= start && r.spent_on <= addDays(start, 6)))
+    .map((s) => oneWeek(s, { rows, monthRows, today, title: all.length > 1 ? `, ${s.name}` : '' })).join('\n\n');
+}
+
+function oneWeek(scope, { rows, monthRows, today, title }) {
+  const { labels, fixed, objective } = scope;
+  const r = weeklyReport({ rows: scope.spent(rows), monthRows: scope.spent(monthRows), labels, limits: limitsOf(scope), fixed, goal: objective.weekly_goal, week: today, today });
+  const lines = [`📊 This week${title}: ${formatMoney(r.total)}`];
   if (r.goal) lines.push(r.total > r.goal ? `${formatMoney(r.total - r.goal)} over your ${formatMoney(r.goal)} goal.` : `${formatMoney(r.goal - r.total)} left of your ${formatMoney(r.goal)} goal.`);
+  if (r.fixedTotal) lines.push(`Fixed costs, not in the goal: ${formatMoney(r.fixedTotal)}`);
+  const aside = scope.setAside(rows).filter((x) => x.spent_on >= r.start && x.spent_on <= r.end);
+  if (aside.length) lines.push(`Set aside: ${formatMoney(aside.reduce((s, x) => s + x.amount, 0))}`);
   if (r.top.length) lines.push(r.top.slice(0, 3).map(({ id, amount }) => `• ${labels.find((l) => l.id === id)?.name ?? 'No label'}: ${formatMoney(amount)}`).join('\n'));
   // The goal is already stated above, so its tip is left out.
   const tips = r.tips.filter((t) => !/weekly goal|left for this week/.test(t));

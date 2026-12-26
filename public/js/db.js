@@ -36,11 +36,9 @@ export async function loadSettings() {
 }
 export const saveSettings = (values) => ask(client.from('settings').upsert(values).select().single());
 
-// Runs once for a new account. Two open tabs can't create the labels twice.
-export async function startAccount(labels) {
-  await ask(client.from('labels').upsert(labels, { onConflict: 'user_id,name', ignoreDuplicates: true }));
-  return saveSettings({ monthly_budget: null, weekly_goal: null });
-}
+export const upsert = (table, rows) => ask(client.from(table).upsert(rows).select());
+// Everything saved so far for each label with a target.
+export const targetTotals = () => ask(client.from('target_totals').select('label_id,total'));
 
 export const telegramAccount = () => ask(client.from('telegram_accounts').select('created_at').maybeSingle());
 export const telegramCode = async () => (await ask(client.from('telegram_codes').insert({}).select().single())).code;

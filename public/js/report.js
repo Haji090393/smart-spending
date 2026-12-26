@@ -16,22 +16,25 @@ export const limitState = (spent, limit) => {
 };
 
 // rows must cover the week shown and the week before it; monthRows is the
-// current month so far.
-export function weeklyReport({ rows, monthRows, labels, settings, week, today }) {
+// current month so far. Neither includes money set aside. Labels in fixed,
+// such as rent, are left out of the total and the goal. limits come from
+// limitsOf in plan.js.
+export function weeklyReport({ rows, monthRows, labels, limits = [], fixed = new Set(), goal = null, week, today }) {
   const start = weekStart(week);
   const end = addDays(start, 6);
   const running = today >= start && today <= end;
   const lastDay = running ? today : end;
   const inRange = (from, to) => rows.filter((r) => r.spent_on >= from && r.spent_on <= to);
-  const current = inRange(start, end);
+  const logged = inRange(start, end);
+  const everyday = (list) => list.filter((r) => !fixed.has(r.label_id));
+  const current = everyday(logged);
   // While the week is running, compare with the same days of last week.
-  const previous = inRange(addDays(start, -7), addDays(lastDay, -7));
+  const previous = everyday(inRange(addDays(start, -7), addDays(lastDay, -7)));
   const total = sum(current);
   const before = sum(previous);
-  const goal = settings.weekly_goal;
   const days = Array.from({ length: 7 }, (_, i) => {
     const day = addDays(start, i);
-    return { day, amount: sum(current.filter((r) => r.spent_on === day)) };
+    return { day, amount: sum(current.filter((r) => r.spent_on === day)), logged: logged.some((r) => r.spent_on === day) };
   });
   const labelName = (id) => labels.find((l) => l.id === id)?.name ?? 'No label';
   const top = byLabel(current);
@@ -58,16 +61,19 @@ export function weeklyReport({ rows, monthRows, labels, settings, week, today })
   // Too early in the month, the forecast would swing with every purchase.
   const dayOfMonth = Number(today.slice(8));
   if (running && dayOfMonth >= 7) {
-    const risk = labels
-      .filter((l) => l.monthly_limit)
-      .map((l) => ({ l, spent: sum(monthRows.filter((r) => r.label_id === l.id)) }))
-      .map((x) => ({ ...x, forecast: (x.spent / dayOfMonth) * daysInMonth(today) }))
-      .filter((x) => x.forecast > x.l.monthly_limit)
-      .sort((a, b) => b.forecast / b.l.monthly_limit - a.forecast / a.l.monthly_limit)[0];
+    const risk = limits
+      .filter((l) => l.limit && !l.paid)
+      .map((l) => {
+        const inside = monthRows.filter((r) => l.ids.has(r.label_id));
+        const once = sum(inside.filter((r) => l.fixed.has(r.label_id)));
+        return { l, spent: sum(inside), forecast: once + ((sum(inside) - once) / dayOfMonth) * daysInMonth(today) };
+      })
+      .filter((x) => x.forecast > x.l.limit)
+      .sort((a, b) => b.forecast / b.l.limit - a.forecast / a.l.limit)[0];
     if (risk) {
-      tips.push(risk.spent > risk.l.monthly_limit
-        ? `${risk.l.name} is already over its monthly limit by ${formatMoney(risk.spent - risk.l.monthly_limit)}.`
-        : `At this pace, ${risk.l.name} will pass its monthly limit of ${formatMoney(risk.l.monthly_limit)}.`);
+      tips.push(risk.spent > risk.l.limit
+        ? `${risk.l.name} is already over its monthly limit by ${formatMoney(risk.spent - risk.l.limit)}.`
+        : `At this pace, ${risk.l.name} will pass its monthly limit of ${formatMoney(risk.l.limit)}.`);
     }
   }
 
@@ -83,12 +89,12 @@ export function weeklyReport({ rows, monthRows, labels, settings, week, today })
   const habit = [...habits.values()].filter((h) => h.times >= 3).sort((a, b) => b.amount - a.amount)[0];
   if (habit) tips.push(`You paid for “${habit.name}” ${habit.times} times, ${formatMoney(habit.amount)} in total. Skipping one would save about ${formatMoney(habit.amount / habit.times)}.`);
 
-  const empty = days.filter((d) => d.day <= lastDay && !d.amount).length;
+  const empty = days.filter((d) => d.day <= lastDay && !d.logged).length;
   if (current.length && empty >= 2) tips.push(`${empty} days have no spending logged. If you forgot some, add them so this report is right.`);
   const unlabelled = current.filter((r) => !r.label_id).length;
   if (unlabelled) tips.push(`${unlabelled} ${unlabelled === 1 ? 'spending has' : 'spendings have'} no label yet.`);
 
-  return { start, end, running, total, before, hasBefore: previous.length > 0, goal, days, top, tips: tips.slice(0, 4), count: current.length };
+  return { start, end, running, total, before, hasBefore: previous.length > 0, goal, days, top, tips: tips.slice(0, 4), count: current.length, fixedTotal: sum(logged) - total };
 }
 
 export function supplyStatus(supply, today) {

@@ -50,7 +50,7 @@ export const field = (name, input, hint) => h('label', { class: 'field' }, h('sp
 export function sheet(title, ...children) {
   const dialog = document.querySelector('#sheet');
   dialog.replaceChildren(
-    h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'icon', 'aria-label': 'Close', onclick: () => dialog.close() }, '✕')),
+    h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'link', onclick: () => dialog.close() }, 'Close')),
     ...children,
   );
   dialog.dataset.waiting = '';
@@ -62,5 +62,30 @@ export const closeSheet = () => document.querySelector('#sheet').close();
 export function meter(value, max, state, name) {
   const fill = h('i');
   fill.style.width = `${max ? Math.min(100, (value / max) * 100) : value ? 100 : 0}%`;
-  return h('div', { class: `meter ${state}`, role: 'img', 'aria-label': name }, fill);
+  return h('span', { class: `meter ${state}`, role: 'img', 'aria-label': name }, fill);
+}
+
+const ICONS = {
+  arrow: 'M2 11h17M12 4l7 7-7 7', back: 'M20 11H3M10 4l-7 7 7 7',
+  bell: 'M4 16h14l-2-3V9a5 5 0 0 0-10 0v4zM9 19h4', person: 'M11 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3 20c0-4 3.500-6 8-6s8 2 8 6',
+};
+export function icon(name) {
+  const make = (tag, props) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) el.setAttribute(k, v); return el; };
+  const svg = make('svg', { viewBox: '0 0 22 22', width: 22, height: 22, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' });
+  svg.append(make('path', { d: ICONS[name] }));
+  return svg;
+}
+
+// The one large figure of a screen. Long amounts are set smaller, to fit.
+export const big = (text, tag = 'p') => h(tag, { class: `big number${text.length > 11 ? ' long' : ''}` }, text);
+export const section = (title, side) => h('div', { class: 'section' }, h('h2', {}, title), side && h('span', {}, side));
+
+// A ruled row: name and figure, a line of detail, and a bar.
+export function ruled({ name, sub, right, state = '', bar, onclick }) {
+  const inside = [
+    h('span', { class: 'between' }, h('b', {}, name), h('span', { class: `number figure ${state}` }, right)),
+    sub && h('small', {}, sub),
+    bar && meter(bar[0], bar[1], state, `${name}: ${sub || right}`),
+  ];
+  return h('li', {}, onclick ? h('button', { type: 'button', class: 'ruled', onclick }, inside) : h('div', { class: 'ruled' }, inside));
 }

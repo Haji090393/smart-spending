@@ -4,6 +4,8 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 
 const files = {
   '@supabase/supabase-js/dist/umd/supabase.js': 'supabase.js',
+  '@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2': 'inter-tight-latin.woff2',
+  '@fontsource-variable/inter-tight/files/inter-tight-vietnamese-wght-normal.woff2': 'inter-tight-vietnamese.woff2',
   'tesseract.js/dist/tesseract.esm.min.js': 'tesseract.esm.min.js',
   'tesseract.js/dist/worker.min.js': 'worker.min.js',
   'tesseract.js-core/tesseract-core-lstm.wasm.js': 'tesseract-core-lstm.wasm.js',

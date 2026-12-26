@@ -1,60 +1,34 @@
-import { boughtSupplies, crossedLimits } from './alerts.js';
+import { boughtSupplies, crossedLimits, scopes } from './alerts.js';
+import { budgetView, walletReport } from './budget.js';
 import { TELEGRAM_BOT } from './config.js';
 import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
-import { DEFAULT_LABELS, suggestLabel } from './labels.js';
 import { formatMoney, parseAmount, parseQuick } from './money.js';
+import { limitsOf, monthOf, takeObjective } from './plan.js';
 import { bestReading } from './receipt.js';
 import { byLabel, limitState, sum, supplyStatus, weeklyReport } from './report.js';
-import { busy, closeSheet, explain, field, form, h, meter, sheet, toast } from './ui.js';
+import { beginSetup, setupView } from './setup.js';
+import { amountInput, app, confirmDelete, labelName, labelSelect, loadLists, loadSpending, needAmount, objectiveTabs, refresh, reset, scope, state, suggest, walletOf } from './state.js';
+import { big, busy, closeSheet, explain, field, form, h, icon, meter, ruled, section, sheet, toast } from './ui.js';
 
 const view = document.querySelector('#view');
 const tabs = document.querySelector('#tabs');
 const { auth } = db.client;
-
-const fresh = () => ({
-  user: null, tab: 'spending', labels: [], settings: {}, favourites: [], supplies: [], choices: [],
-  month: monthStart(today()), rows: [], thisMonth: [], filter: null,
-  week: weekStart(today()), weekRows: [], pickedDay: null,
-});
-let state = fresh();
 let recovering = false; // a password reset link was opened
 
-const labelOf = (id) => state.labels.find((l) => l.id === id);
-const labelName = (id) => labelOf(id)?.name ?? 'No label';
-const labelIcon = (id) => labelOf(id)?.icon ?? '❔';
-const suggest = (text) => suggestLabel(text, state.labels, state.choices);
-
-// ---------- Loading ----------
-
-async function loadLists() {
-  [state.labels, state.favourites, state.supplies, state.choices] = await Promise.all([
-    db.list('labels', 'position'), db.list('favourites', 'created_at'), db.list('supplies', 'name'), db.recentChoices(),
-  ]);
-}
-
-async function loadSpending() {
-  const now = monthStart(today());
-  const month = (from) => db.spendingsBetween(from, addDays(addMonths(from, 1), -1));
-  const [rows, thisMonth, weekRows] = await Promise.all([
-    month(state.month),
-    state.month === now ? null : month(now),
-    db.spendingsBetween(addDays(state.week, -7), addDays(state.week, 6)),
-  ]);
-  Object.assign(state, { rows, thisMonth: thisMonth ?? rows, weekRows });
-}
-
-async function refresh() {
-  await loadSpending();
-  render();
-}
-
 async function start(user) {
-  state = { ...fresh(), user };
+  reset(user);
   view.replaceChildren(h('p', { class: 'empty' }, 'Loading…'));
   try {
-    state.settings = await db.loadSettings() ?? await db.startAccount(DEFAULT_LABELS);
+    const settings = await db.loadSettings();
+    state.settings = settings ?? {};
     await Promise.all([loadLists(), loadSpending()]);
+    // A new account starts with the setup, and an unfinished one goes on.
+    if (settings?.setup?.step) state.setup = settings.setup;
+    else if (!settings) {
+      beginSetup();
+      state.settings = await db.saveSettings({ setup: state.setup });
+    }
     render();
   } catch (error) {
     console.error(error);
@@ -66,12 +40,14 @@ async function start(user) {
 
 async function saveSpending(rows, { undo = false } = {}) {
   const before = state.thisMonth;
-  const saved = await db.insert('spendings', rows);
+  // The objective only matters while a spending has no label in a wallet.
+  const saved = await db.insert('spendings', rows.map((r) => ({ ...r, objective_id: walletOf(r.label_id)?.objective_id ?? r.objective_id ?? scope().objective.id })));
   state.choices = [...saved.filter((r) => r.label_id), ...state.choices];
   const bought = boughtSupplies(state.supplies, saved);
   for (const { supply, day } of bought) Object.assign(supply, await db.update('supplies', supply.id, { last_bought: day }));
   await refresh();
-  const messages = [`Saved ${formatMoney(sum(saved))}.`, ...crossedLimits(state.labels, before, state.thisMonth)];
+  const aside = saved.every((r) => walletOf(r.label_id)?.kind === 'save');
+  const messages = [`${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}.`, ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth))];
   if (bought.length) messages.push(`Marked as bought: ${bought.map((b) => b.supply.name).join(', ')}.`);
   toast(messages.join(' '), undo && !bought.length && {
     name: 'Undo',
@@ -79,95 +55,77 @@ async function saveSpending(rows, { undo = false } = {}) {
   });
 }
 
-// ---------- Shared inputs ----------
-
-const labelSelect = (value, name = 'label') => {
-  const select = h('select', { name, 'aria-label': 'Label' },
-    h('option', { value: '' }, 'No label'),
-    state.labels.map((l) => h('option', { value: l.id }, `${l.icon} ${l.name}`)));
-  select.value = value ?? '';
-  return select;
-};
-
-// Shows how the typed amount is understood, so 45 is not mistaken for 45k.
-function amountInput(value, props = {}) {
-  const hint = h('span', { class: 'hint', 'aria-live': 'polite' });
-  const input = h('input', { name: 'amount', autocomplete: 'off', placeholder: '45k or 45.000', value: value ? value.toLocaleString('vi-VN') : '', ...props });
-  const show = () => { const n = parseAmount(input.value); hint.textContent = n ? formatMoney(n) : input.value ? 'Type an amount, such as 45k or 45.000' : ''; };
-  input.addEventListener('input', show);
-  show();
-  return { input, hint };
-}
-
-function needAmount(text, what = 'an amount') {
-  const amount = parseAmount(text);
-  if (!amount) throw new Error(`Please enter ${what}, such as 45k or 45.000.`);
-  return amount;
-}
-const optionalAmount = (text) => (text.trim() === '' ? null : text.trim() === '0' ? 0 : needAmount(text));
-
-function confirmDelete(button, task) {
-  if (button.dataset.sure) return busy(button, task);
-  button.dataset.sure = '1';
-  button.textContent = 'Tap again to delete';
-}
-
 // ---------- Spending screen ----------
 
+const quickRow = (amount, note, label_id, objective_id) => ({ amount, note: note.slice(0, 500), label_id, objective_id, spent_on: today(), source: 'quick' });
+
+async function quickAdd(text) {
+  // "business 200k ads" goes to Business, whichever objective is open.
+  const { objective, text: rest } = takeObjective(text, state.objectives);
+  const inside = scope(objective?.id ?? state.objective);
+  const quick = parseQuick(rest);
+  if (!quick) throw new Error('Add an amount, such as “45k lunch”.');
+  if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
+  if (quick.amount > 1e11) throw new Error('That amount is too large. Please check it.');
+  await saveSpending([quickRow(quick.amount, quick.note, suggest(quick.note, inside), inside.objective.id)], { undo: true });
+}
+
+const figure = (name, value, state = '') => h('div', {}, h('span', { class: 'soft' }, name), h('b', { class: `number figure ${state}` }, value));
+
 function spendingView() {
-  const { month, rows, filter, settings } = state;
+  const { month, filter } = state;
+  const s = scope();
+  const rows = s.all(state.rows);
   const isNow = month === monthStart(today());
-  const total = sum(rows);
-  const budget = settings.monthly_budget;
-  const shown = filter ? rows.filter((r) => (r.label_id ?? 'none') === filter) : rows;
+  const name = formatDay(month, { month: 'long' });
+  const m = monthOf(s, state.rows);
+  const goal = s.objective.weekly_goal;
+  const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
+  const wallet = (r) => s.wallet(r)?.id ?? 'none';
+  const shown = filter ? rows.filter((r) => wallet(r) === filter) : rows;
   const days = [...new Set(shown.map((r) => r.spent_on))];
-  const due = state.supplies.filter((s) => supplyStatus(s, today()).days <= 0);
+  const used = new Set(rows.map(wallet));
+  const filters = [...s.wallets.filter((w) => used.has(w.id)).map((w) => [w.id, w.name]), ...(used.has('none') ? [['none', 'No wallet']] : [])];
+  const due = state.supplies.filter((x) => supplyStatus(x, today()).days <= 0);
   const files = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => { const picked = [...e.target.files]; e.target.value = ''; if (picked.length) reviewImages(picked); } });
+  const pick = (id, text) => h('button', { type: 'button', 'aria-pressed': String((filter ?? null) === id), onclick: () => { state.filter = id; render(); } }, text);
 
   return [
-    h('div', { class: 'between' }, h('h1', { class: 'grow' }, 'Spending'),
-      h('button', { type: 'button', class: 'icon', 'aria-label': 'Alerts', onclick: (e) => busy(e.currentTarget, alertsSheet) }, '🔔'),
-      h('button', { type: 'button', class: 'icon', 'aria-label': 'Account', onclick: accountSheet }, '👤')),
-    h('section', { class: 'card' },
-      form({ class: 'row' }, async (f) => {
-        const quick = parseQuick(f.quick.value);
-        if (!quick) throw new Error('Add an amount, such as “45k lunch”.');
-        if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
-        await saveSpending([{ amount: quick.amount, note: quick.note.slice(0, 500), label_id: suggest(quick.note), spent_on: today(), source: 'quick' }], { undo: true });
-      },
-      h('input', { class: 'grow', name: 'quick', 'aria-label': 'Quick add', placeholder: '45k lunch', autocomplete: 'off', enterKeyHint: 'done' }),
-      h('button', { type: 'submit', class: 'main' }, 'Add')),
-      h('div', { class: 'chips' },
-        state.favourites.map((f) => h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, () => saveSpending([{ amount: f.amount, note: f.name, label_id: f.label_id, spent_on: today(), source: 'quick' }], { undo: true })) }, `${labelIcon(f.label_id)} ${f.name} ${formatMoney(f.amount)}`)),
-        h('button', { type: 'button', onclick: favouritesSheet }, state.favourites.length ? 'Edit favourites' : '⭐ Add a favourite')),
-      h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'grow', onclick: () => files.click() }, '📷 Scan image'),
-        h('button', { type: 'button', class: 'grow', onclick: () => spendingSheet() }, '✏️ Enter details'), files)),
-    due.length > 0 && h('div', { class: 'notice card between' },
-      h('span', {}, `🧺 Time to restock: ${due.map((s) => s.name).join(', ')}`),
-      h('button', { type: 'button', onclick: () => go('supplies') }, 'See')),
-    h('section', { class: 'card' },
-      h('div', { class: 'between' },
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous month', onclick: () => moveMonth(-1) }, '‹'),
-        h('h2', {}, formatDay(month, { month: 'long', year: 'numeric' })),
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Next month', disabled: isNow, onclick: () => moveMonth(1) }, '›')),
-      h('p', { class: 'big number' }, formatMoney(total)),
-      budget
-        ? [meter(total, budget, limitState(total, budget), `${Math.round((total / budget) * 100)}% of the monthly budget`),
-          h('p', { class: `state-${limitState(total, budget)}` }, total > budget ? `${formatMoney(total - budget)} over your ${formatMoney(budget)} budget` : `${formatMoney(budget - total)} left of ${formatMoney(budget)}`)]
-        : h('button', { type: 'button', class: 'link', onclick: () => go('budget') }, 'Set a monthly budget')),
-    rows.length > 0 && h('div', { class: 'chips filters', role: 'group', 'aria-label': 'Filter by label' },
-      h('button', { type: 'button', 'aria-pressed': String(!filter), onclick: () => { state.filter = null; render(); } }, 'All'),
-      byLabel(rows).map(({ id, amount }) => h('button', { type: 'button', 'aria-pressed': String(filter === (id ?? 'none')), onclick: () => { state.filter = id ?? 'none'; render(); } }, `${labelIcon(id)} ${labelName(id)} ${formatMoney(amount)}`))),
-    shown.length === 0 && h('p', { class: 'empty' }, filter ? 'Nothing with this label this month.' : isNow ? 'No spending yet this month. Try typing “45k lunch” above.' : 'No spending in this month.'),
+    h('div', { class: 'between top' }, state.objectives.length > 1 ? objectiveTabs() : h('h1', { class: 'grow' }, 'Spending'),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Alerts', onclick: (e) => busy(e.currentTarget, alertsSheet) }, icon('bell')),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Account', onclick: accountSheet }, icon('person'))),
+    form({ class: 'quick' }, (f) => quickAdd(f.quick.value),
+      h('label', {}, h('b', {}, 'Add spending'), h('input', { class: 'large', name: 'quick', placeholder: s.objective.kind === 'business' ? '200k ads' : '45k lunch', autocomplete: 'off', enterKeyHint: 'done' })),
+      h('button', { type: 'submit', class: 'main', 'aria-label': 'Add' }, icon('arrow'))),
+    h('div', { class: 'chips' },
+      state.favourites.filter((f) => !f.label_id || s.labels.some((l) => l.id === f.label_id)).map((f) => h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, () => saveSpending([quickRow(f.amount, f.name, f.label_id)], { undo: true })) }, `${f.name} ${formatMoney(f.amount)}`)),
+      h('button', { type: 'button', onclick: favouritesSheet }, state.favourites.length ? 'Edit favourites' : 'Add a favourite')),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'grow', onclick: () => files.click() }, 'Scan image'),
+      h('button', { type: 'button', class: 'grow', onclick: () => spendingSheet() }, 'Enter details'), files),
+    due.length > 0 && h('div', { class: 'notice between' },
+      h('span', {}, `Time to restock: ${due.map((x) => x.name).join(', ')}`),
+      h('button', { type: 'button', class: 'link', onclick: () => go('supplies') }, 'See')),
+    h('div', { class: 'section month' },
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous month', onclick: () => moveMonth(-1) }, icon('back')),
+      h('h2', {}, formatDay(month, { month: 'long', year: 'numeric' })),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Next month', disabled: isNow, onclick: () => moveMonth(1) }, icon('arrow'))),
+    h('div', { class: 'halves' },
+      isNow && goal !== null && figure(week > goal ? 'Over this week' : 'Left this week', formatMoney(Math.abs(goal - week)), week > goal ? 'over' : ''),
+      isNow && m.left !== null && figure(m.left < 0 ? `Over in ${name}` : `Left in ${name}`, formatMoney(Math.abs(m.left)), m.left < 0 ? 'over' : ''),
+      (!isNow || goal === null || m.left === null) && figure(`Spent in ${name}`, formatMoney(m.spent)),
+      !isNow && m.saved > 0 && figure('Set aside', formatMoney(m.saved))),
+    isNow && s.objective.monthly_amount === null && h('button', { type: 'button', class: 'link', onclick: () => go('budget') }, 'Set a monthly budget'),
+    filters.length > 1 && h('div', { class: 'chips filters', role: 'group', 'aria-label': 'Filter by wallet' }, pick(null, 'All'), filters.map(([id, text]) => pick(id, text))),
+    shown.length === 0 && h('p', { class: 'empty' }, filter ? 'Nothing in this wallet this month.' : isNow ? 'No spending yet this month. Try typing “45k lunch” above.' : 'No spending in this month.'),
     days.map((day) => {
       const list = shown.filter((r) => r.spent_on === day);
       return [
-        h('h3', { class: 'day' }, h('span', {}, day === today() ? 'Today' : day === addDays(today(), -1) ? 'Yesterday' : formatDay(day)), h('span', { class: 'number' }, formatMoney(sum(list)))),
-        h('ul', { class: 'list boxed' }, list.map((r) => h('li', {}, h('button', { type: 'button', class: 'item', onclick: () => spendingSheet(r) },
-          h('span', { 'aria-hidden': 'true' }, labelIcon(r.label_id)),
-          h('span', { class: 'grow' }, h('b', {}, r.shop || r.note || labelName(r.label_id)), h('small', {}, [labelName(r.label_id), r.shop && r.note].filter(Boolean).join(' · '))),
-          h('b', { class: 'number' }, formatMoney(r.amount)))))),
+        section(day === today() ? 'Today' : day === addDays(today(), -1) ? 'Yesterday' : formatDay(day), formatMoney(sum(s.spent(list)))),
+        h('ul', { class: 'list' }, list.map((r) => ruled({
+          name: r.shop || r.note || labelName(r.label_id), right: formatMoney(r.amount), onclick: () => spendingSheet(r),
+          sub: [s.wallet(r)?.name, labelName(r.label_id), r.shop && r.note].filter(Boolean).join(', '),
+        }))),
       ];
     }),
   ];
@@ -181,16 +139,17 @@ async function moveMonth(n) {
   });
 }
 
-function spendingSheet(row) {
+// preset is a label to start with, for money set aside.
+function spendingSheet(row, preset) {
   const { input, hint } = amountInput(row?.amount, { required: true });
-  const label = labelSelect(row?.label_id);
-  let chosen = Boolean(row);
+  const label = labelSelect(row?.label_id ?? preset);
+  let chosen = Boolean(row ?? preset);
   label.addEventListener('change', () => { chosen = true; });
   const guess = (e) => { if (!chosen) label.value = suggest(e.target.form.shop.value) ?? suggest(e.target.form.note.value) ?? ''; };
-  sheet(row ? 'Spending details' : 'Add spending', form({}, async (f) => {
+  sheet(row ? 'Spending details' : preset ? 'Add money set aside' : 'Add spending', form({}, async (f) => {
     const values = { amount: needAmount(f.amount.value), label_id: label.value || null, spent_on: f.day.value, shop: f.shop.value.trim(), note: f.note.value.trim() };
     if (row) {
-      await db.update('spendings', row.id, values);
+      await db.update('spendings', row.id, { ...values, objective_id: walletOf(values.label_id)?.objective_id ?? row.objective_id });
       if (values.label_id) state.choices = [values, ...state.choices];
       await refresh();
       toast('Changes saved.');
@@ -210,7 +169,7 @@ function spendingSheet(row) {
   field('Date', h('input', { type: 'date', name: 'day', required: true, max: today(), value: row?.spent_on ?? today() })),
   field('Shop or person', h('input', { name: 'shop', maxLength: 120, value: row?.shop ?? '', oninput: guess })),
   field('Note', h('input', { name: 'note', maxLength: 500, value: row?.note ?? '', oninput: guess })),
-  !row && h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'favourite' }), 'Also save as a favourite'),
+  h('label', { class: 'check', hidden: Boolean(row) }, h('input', { type: 'checkbox', name: 'favourite' }), 'Also save as a favourite'),
   row && h('p', { class: 'hint' }, `Added ${new Date(row.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}, ${{ manual: 'by hand', quick: 'with quick add', image: 'from an image' }[row.source]}.`),
   h('div', { class: 'actions' },
     row && h('button', { type: 'button', class: 'danger', onclick: (e) => confirmDelete(e.currentTarget, async () => { await db.remove('spendings', row.id); closeSheet(); await refresh(); toast('Deleted.'); }) }, 'Delete'),
@@ -221,10 +180,10 @@ function favouritesSheet() {
   const { input, hint } = amountInput();
   sheet('Favourites',
     h('p', { class: 'hint' }, 'One tap logs a favourite for today.'),
-    state.favourites.length > 0 && h('ul', { class: 'list boxed card' }, state.favourites.map((f) => h('li', { class: 'item' },
-      h('span', {}, labelIcon(f.label_id)), h('span', { class: 'grow' }, h('b', {}, f.name), h('small', {}, formatMoney(f.amount))),
+    state.favourites.length > 0 && h('ul', { class: 'list field' }, state.favourites.map((f) => h('li', { class: 'row' },
+      h('span', { class: 'grow' }, h('b', {}, f.name), h('small', {}, `${formatMoney(f.amount)}, ${labelName(f.label_id)}`)),
       h('button', { type: 'button', class: 'danger', onclick: (e) => confirmDelete(e.currentTarget, async () => { await db.remove('favourites', f.id); state.favourites = state.favourites.filter((x) => x !== f); render(); favouritesSheet(); }) }, 'Delete')))),
-    form({ class: 'card' }, async (f) => {
+    form({}, async (f) => {
       state.favourites.push(...await db.insert('favourites', [{ name: f.title.value.trim(), amount: needAmount(f.amount.value), label_id: f.label.value || suggest(f.title.value) }]));
       render();
       favouritesSheet();
@@ -324,98 +283,44 @@ function reviewSheet(title, file, result, next) {
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: next }, 'Skip'), h('button', { type: 'submit', class: 'main' }, 'Confirm'))));
 }
 
-// ---------- Budget screen ----------
-
-function budgetView() {
-  const { settings, labels, thisMonth } = state;
-  const limits = labels.reduce((s, l) => s + (l.monthly_limit ?? 0), 0);
-  const left = (settings.monthly_budget ?? 0) - limits;
-  return [
-    h('h1', {}, 'Budget'),
-    h('section', { class: 'card' },
-      h('div', { class: 'between' }, h('div', {}, h('p', { class: 'soft' }, 'Monthly budget'), h('p', { class: 'big number' }, settings.monthly_budget === null ? 'Not set' : formatMoney(settings.monthly_budget))),
-        h('button', { type: 'button', onclick: settingsSheet }, settings.monthly_budget === null ? 'Set up' : 'Change')),
-      h('p', {}, 'Weekly goal: ', h('b', { class: 'number' }, settings.weekly_goal === null ? 'not set' : formatMoney(settings.weekly_goal))),
-      settings.monthly_budget !== null && h('p', { class: left < 0 ? 'state-over' : 'soft' }, left < 0 ? `Label limits are ${formatMoney(-left)} more than the budget.` : left ? `${formatMoney(left)} not yet given to a label.` : 'The whole budget is shared between labels.')),
-    h('div', { class: 'between day' }, h('h2', {}, 'Labels and limits'), h('button', { type: 'button', onclick: () => labelSheet() }, 'Add label')),
-    h('ul', { class: 'list boxed' }, labels.map((l) => {
-      const spent = sum(thisMonth.filter((r) => r.label_id === l.id));
-      const status = limitState(spent, l.monthly_limit);
-      const text = status === 'none' ? 'No limit' : status === 'over' ? `Over by ${formatMoney(spent - l.monthly_limit)}` : `${formatMoney(l.monthly_limit - spent)} left of ${formatMoney(l.monthly_limit)}`;
-      return h('li', {}, h('button', { type: 'button', class: 'item', onclick: () => labelSheet(l) },
-        h('span', { 'aria-hidden': 'true' }, l.icon),
-        h('span', { class: 'grow' }, h('b', {}, l.name), h('small', { class: `state-${status}` }, text), status !== 'none' && meter(spent, l.monthly_limit, status, `${formatMoney(spent)} of ${formatMoney(l.monthly_limit)} spent`)),
-        h('b', { class: 'number' }, formatMoney(spent))));
-    })),
-  ];
-}
-
-function settingsSheet() {
-  const budget = amountInput(state.settings.monthly_budget, { name: 'budget', placeholder: '10tr' });
-  const goal = amountInput(state.settings.weekly_goal, { name: 'goal', placeholder: '2tr' });
-  sheet('Budget and goal', form({}, async (f) => {
-    state.settings = await db.saveSettings({ monthly_budget: optionalAmount(f.budget.value), weekly_goal: optionalAmount(f.goal.value) });
-    closeSheet();
-    render();
-    toast('Saved.');
-  },
-  field('Monthly budget', budget.input, budget.hint),
-  field('Weekly spending goal', goal.input, goal.hint),
-  h('p', { class: 'hint' }, 'The weekly report compares your spending with this goal. Leave a box empty for no target.'),
-  h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'main' }, 'Save'))));
-}
-
-function labelSheet(label) {
-  const limit = amountInput(label?.monthly_limit, { name: 'limit', placeholder: 'No limit' });
-  sheet(label ? 'Edit label' : 'Add label', form({}, async (f) => {
-    const values = { name: f.title.value.trim(), icon: f.icon.value.trim() || '🏷️', monthly_limit: optionalAmount(f.limit.value) };
-    if (label) Object.assign(label, await db.update('labels', label.id, values));
-    else state.labels.push(...await db.insert('labels', [{ ...values, position: 1 + Math.max(0, ...state.labels.map((l) => l.position)) }]));
-    closeSheet();
-    render();
-    toast('Saved.');
-  },
-  field('Name', h('input', { name: 'title', required: true, maxLength: 40, pattern: '.*\\S.*', value: label?.name ?? '' })),
-  field('Icon (an emoji)', h('input', { name: 'icon', maxLength: 8, value: label?.icon ?? '' })),
-  field('Monthly limit', limit.input, limit.hint),
-  label && h('p', { class: 'hint' }, 'Deleting a label keeps its spending, without a label.'),
-  h('div', { class: 'actions' },
-    label && h('button', { type: 'button', class: 'danger', onclick: (e) => confirmDelete(e.currentTarget, async () => { await db.remove('labels', label.id); await loadLists(); closeSheet(); await refresh(); toast('Label deleted.'); }) }, 'Delete'),
-    h('button', { type: 'submit', class: 'main' }, 'Save'))));
-}
-
 // ---------- Weekly report ----------
 
 function reportView() {
-  const r = weeklyReport({ rows: state.weekRows, monthRows: state.thisMonth, labels: state.labels, settings: state.settings, week: state.week, today: today() });
+  const s = scope();
+  const r = weeklyReport({ rows: s.spent(state.weekRows), monthRows: s.spent(state.thisMonth), labels: state.labels, limits: limitsOf(s), fixed: s.fixed, goal: s.objective.weekly_goal, week: state.week, today: today() });
   const highest = Math.max(...r.days.map((d) => d.amount), 1);
   const picked = r.days.find((d) => d.day === state.pickedDay);
   const change = r.total - r.before;
+  const aside = sum(s.setAside(state.weekRows).filter((x) => x.spent_on >= r.start && x.spent_on <= r.end));
   const move = (n) => busy(null, async () => { state.week = addDays(state.week, n); state.pickedDay = null; await refresh(); });
+  const over = limitState(r.total, r.goal) === 'over' ? 'over' : '';
   return [
+    state.objectives.length > 1 && objectiveTabs(),
     h('h1', {}, 'Weekly report'),
-    h('section', { class: 'card' },
-      h('div', { class: 'between' },
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous week', onclick: () => move(-7) }, '‹'),
-        h('h2', {}, `${formatDay(r.start, { day: 'numeric', month: 'short' })} – ${formatDay(r.end, { day: 'numeric', month: 'short' })}`),
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Next week', disabled: r.end >= today(), onclick: () => move(7) }, '›')),
-      h('p', { class: 'big number' }, formatMoney(r.total)),
-      r.goal
-        ? [meter(r.total, r.goal, limitState(r.total, r.goal), `${Math.round((r.total / r.goal) * 100)}% of the weekly goal`),
-          h('p', { class: `state-${limitState(r.total, r.goal)}` }, r.total > r.goal ? `${formatMoney(r.total - r.goal)} over your ${formatMoney(r.goal)} goal` : `${formatMoney(r.goal - r.total)} left of your ${formatMoney(r.goal)} goal`)]
-        : h('button', { type: 'button', class: 'link', onclick: settingsSheet }, 'Set a weekly goal'),
-      r.hasBefore && h('p', { class: 'soft' }, change === 0 ? 'The same as' : `${formatMoney(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than`, r.running ? ' the same days last week.' : ' the week before.')),
-    r.count === 0 && h('p', { class: 'empty' }, 'No spending logged in this week.'),
-    r.tips.length > 0 && h('section', { class: 'card' }, h('h2', {}, 'Tips for you'), h('ul', { class: 'tips' }, r.tips.map((t) => h('li', {}, t)))),
-    r.count > 0 && h('section', { class: 'card' }, h('h2', {}, 'By day'),
+    h('div', { class: 'section month' },
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous week', onclick: () => move(-7) }, icon('back')),
+      h('h2', {}, `${formatDay(r.start, { day: 'numeric', month: 'short' })} – ${formatDay(r.end, { day: 'numeric', month: 'short' })}`),
+      h('button', { type: 'button', class: 'icon', 'aria-label': 'Next week', disabled: r.end >= today(), onclick: () => move(7) }, icon('arrow'))),
+    big(formatMoney(r.total)),
+    r.goal
+      ? [meter(r.total, r.goal, over, `${Math.round((r.total / r.goal) * 100)}% of the weekly goal`),
+        h('p', {}, over ? h('b', { class: 'figure over' }, `${formatMoney(r.total - r.goal)} over`) : `${formatMoney(r.goal - r.total)} left`, ` of your ${formatMoney(r.goal)} goal`)]
+      : h('button', { type: 'button', class: 'link', onclick: () => go('budget') }, 'Set a weekly goal'),
+    r.hasBefore && h('p', { class: 'soft' }, change === 0 ? 'The same as' : `${formatMoney(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than`, r.running ? ' the same days last week.' : ' the week before.'),
+    r.fixedTotal > 0 && h('p', { class: 'soft' }, `Fixed costs of ${formatMoney(r.fixedTotal)} are not counted here.`),
+    aside > 0 && h('p', { class: 'soft' }, `You also set aside ${formatMoney(aside)}.`),
+    r.count === 0 && h('p', { class: 'empty' }, 'No everyday spending logged in this week.'),
+    r.tips.length > 0 && [section('Tips for you'), h('ul', { class: 'tips' }, r.tips.map((t) => h('li', {}, t)))],
+    r.count > 0 && [section('By day'),
       h('ul', { class: 'bars' }, r.days.map(({ day, amount }) => {
         const bar = h('i');
         bar.style.height = `${amount ? Math.max(3, (amount / highest) * 100) : 0}%`;
         return h('li', {}, h('button', { type: 'button', 'aria-pressed': String(state.pickedDay === day), 'aria-label': `${formatDay(day)}: ${formatMoney(amount)}`, title: formatMoney(amount), onclick: () => { state.pickedDay = state.pickedDay === day ? null : day; render(); } }, bar), formatDay(day, { weekday: 'short' }));
       })),
-      h('p', { class: 'soft', 'aria-live': 'polite' }, picked ? `${formatDay(picked.day)}: ${formatMoney(picked.amount)}` : 'Tap a day to see its amount.')),
-    r.count > 0 && h('section', { class: 'card' }, h('h2', {}, 'By label'),
-      r.top.map(({ id, amount }) => h('div', {}, h('div', { class: 'between' }, h('span', {}, `${labelIcon(id)} ${labelName(id)}`), h('span', { class: 'number' }, `${formatMoney(amount)} · ${Math.round((amount / r.total) * 100)}%`)), meter(amount, r.top[0].amount, 'ok', `${labelName(id)}: ${formatMoney(amount)}`)))),
+      h('p', { class: 'soft', 'aria-live': 'polite' }, picked ? `${formatDay(picked.day)}: ${formatMoney(picked.amount)}` : 'Tap a day to see its amount.')],
+    r.count > 0 && [section('By label'), h('ul', { class: 'list' },
+      r.top.map(({ id, amount }) => ruled({ name: labelName(id), right: formatMoney(amount), sub: `${Math.round((amount / r.total) * 100)}% of the week`, bar: [amount, r.top[0].amount] })))],
+    walletReport(s),
   ];
 }
 
@@ -424,13 +329,12 @@ function reportView() {
 function suppliesView() {
   const rows = state.supplies.map((s) => ({ s, status: supplyStatus(s, today()) })).sort((a, b) => a.status.days - b.status.days);
   return [
-    h('div', { class: 'between' }, h('h1', {}, 'Supplies'), h('button', { type: 'button', class: 'main', onclick: () => supplySheet() }, 'Add item')),
+    h('div', { class: 'between top' }, h('h1', {}, 'Supplies'), h('button', { type: 'button', class: 'main', onclick: () => supplySheet() }, 'Add item')),
     h('p', { class: 'soft' }, 'Add what you buy regularly, and see when it is time to restock.'),
     rows.length === 0 && h('p', { class: 'empty' }, 'Nothing here yet. Rice, detergent and toilet paper are good first items.'),
-    rows.length > 0 && h('ul', { class: 'list boxed card' }, rows.map(({ s, status }) => h('li', { class: 'row' },
-      h('button', { type: 'button', class: 'item grow', onclick: () => supplySheet(s) },
-        h('span', { 'aria-hidden': 'true' }, { over: '🔴', near: '🟡', ok: '🟢' }[status.state]),
-        h('span', { class: 'grow' }, h('b', {}, s.name), h('small', { class: `state-${status.state}` }, status.text), h('small', {}, `Every ${s.every_days === 1 ? 'day' : `${s.every_days} days`}`), h('small', {}, `Last bought ${formatDay(s.last_bought, { day: 'numeric', month: 'short' })}`))),
+    rows.length > 0 && h('ul', { class: 'list' }, rows.map(({ s, status }) => h('li', { class: 'row' },
+      h('button', { type: 'button', class: 'ruled grow', onclick: () => supplySheet(s) },
+        h('b', {}, s.name), h('span', { class: `figure ${status.state === 'over' ? 'over' : ''}` }, status.text), h('small', {}, `Every ${s.every_days === 1 ? 'day' : `${s.every_days} days`}, last bought ${formatDay(s.last_bought, { day: 'numeric', month: 'short' })}`)),
       s.last_bought < today() && h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, async () => { Object.assign(s, await db.update('supplies', s.id, { last_bought: today() })); render(); toast(`${s.name}: ${supplyStatus(s, today()).text.toLowerCase()}.`); }) }, 'Bought')))),
   ];
 }
@@ -455,7 +359,7 @@ function supplySheet(supply) {
 
 const ALERTS = [
   ['alert_evening', 'Evening reminder when nothing is logged'],
-  ['alert_limits', 'A label reaches 80% or passes its limit'],
+  ['alert_limits', 'A wallet or label reaches 80% or passes its limit'],
   ['alert_supplies', 'Supplies are due'],
   ['alert_weekly', 'Weekly report on Sunday'],
 ];
@@ -466,13 +370,13 @@ async function alertsSheet() {
   const code = linked ? null : await db.telegramCode();
   sheet('Alerts',
     linked
-      ? h('div', { class: 'card' }, h('p', {}, '✅ Telegram is connected. You can also log spending there, such as “45k lunch”.'),
+      ? h('div', { class: 'block' }, h('p', {}, 'Telegram is connected. You can also log spending there, such as “45k lunch”.'),
         h('div', { class: 'row' }, h('a', { class: 'button grow', href: `https://t.me/${TELEGRAM_BOT}`, target: '_blank', rel: 'noopener' }, 'Open Telegram'),
           h('button', { type: 'button', class: 'danger', onclick: (e) => busy(e.currentTarget, async () => { await db.disconnectTelegram(); await alertsSheet(); }) }, 'Disconnect')))
-      : h('div', { class: 'card' }, h('p', {}, 'Connect Telegram to get alerts, and to log spending by sending a message such as “45k lunch”.'),
+      : h('div', { class: 'block' }, h('p', {}, 'Connect Telegram to get alerts, and to log spending by sending a message such as “45k lunch”.'),
         h('a', { class: 'button main', href: `https://t.me/${TELEGRAM_BOT}?start=${code}`, target: '_blank', rel: 'noopener' }, 'Connect Telegram'),
         h('p', { class: 'hint' }, 'Tap Start in Telegram, then come back here.')),
-    h('fieldset', { class: 'card' }, h('legend', {}, 'Send me'), ALERTS.map(([key, name]) => h('label', { class: 'check' },
+    h('fieldset', {}, h('legend', {}, 'Send me'), ALERTS.map(([key, name]) => h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: state.settings[key], onchange: (e) => {
         const box = e.target;
         busy(box, async () => {
@@ -488,11 +392,13 @@ function accountSheet() {
   sheet('Account',
     h('p', {}, 'Signed in as ', h('b', {}, state.user.email)),
     h('p', { class: 'hint' }, 'Images are read on this device and are not uploaded or kept. Only the details you confirm are saved.'),
-    h('div', { class: 'actions' }, h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, async () => { const { error } = await auth.signOut({ scope: 'local' }); if (error) throw error; closeSheet(); }) }, 'Log out')));
+    h('div', { class: 'actions' }, !state.setup && h('button', { type: 'button', onclick: () => { closeSheet(); beginSetup('full', scope().objective.kind); } }, 'Run setup again'),
+      h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, async () => { const { error } = await auth.signOut({ scope: 'local' }); if (error) throw error; closeSheet(); }) }, 'Log out')));
 }
 
 function authView(mode = 'login', message = '') {
   tabs.hidden = true;
+  document.body.classList.remove('welcoming', 'setting');
   const text = {
     login: ['Log in', 'See what you spend, and keep more of it.'],
     signup: ['Create account', 'Your spending is visible only to you.'],
@@ -524,27 +430,31 @@ function authView(mode = 'login', message = '') {
 
 // ---------- Navigation ----------
 
-const VIEWS = { spending: ['🧾', 'Spending', spendingView], budget: ['🎯', 'Budget', budgetView], report: ['📊', 'Report', reportView], supplies: ['🧺', 'Supplies', suppliesView] };
+const VIEWS = { spending: ['Spending', spendingView], budget: ['Budget', () => budgetView((label) => spendingSheet(undefined, label))], report: ['Report', reportView], supplies: ['Supplies', suppliesView] };
 
 function go(tab) {
-  state.tab = tab;
+  Object.assign(state, { tab, wallet: null });
   render();
   window.scrollTo(0, 0);
 }
 
 function render() {
-  if (recovering) return;
-  tabs.hidden = false;
-  tabs.replaceChildren(...Object.entries(VIEWS).map(([id, [icon, name]]) => h('button', { type: 'button', 'aria-current': id === state.tab ? 'page' : null, onclick: () => go(id) }, h('span', { 'aria-hidden': 'true' }, icon), name)));
-  view.replaceChildren(...VIEWS[state.tab][2]().flat(3).filter(Boolean));
+  if (recovering || !state.user) return;
+  const setup = Boolean(state.setup);
+  tabs.hidden = setup;
+  document.body.classList.toggle('welcoming', state.setup?.step === 'welcome');
+  document.body.classList.toggle('setting', setup);
+  tabs.replaceChildren(...Object.entries(VIEWS).map(([id, [name]]) => h('button', { type: 'button', 'aria-current': id === state.tab ? 'page' : null, onclick: () => go(id) }, name)));
+  view.replaceChildren(...(setup ? setupView() : VIEWS[state.tab][1]()).flat(4).filter(Boolean));
 }
+Object.assign(app, { render, go, alerts: alertsSheet });
 
 // Supabase asks that its calls are not awaited inside this callback.
 auth.onAuthStateChange((event, session) => {
   setTimeout(() => {
     if (event === 'PASSWORD_RECOVERY') { recovering = true; authView('recover'); }
     if (recovering) return;
-    if (!session) { state = fresh(); authView(); return; }
+    if (!session) { reset(); authView(); return; }
     if (state.user?.id !== session.user.id) start(session.user);
   });
 });
@@ -558,6 +468,7 @@ document.addEventListener('visibilitychange', () => {
     if (dialog.dataset.waiting === 'telegram') busy(null, async () => { if (await db.telegramAccount()) await alertsSheet(); });
     return;
   }
+  if (state.setup) return; // would clear what is being typed
   // Spending may have been added in Telegram meanwhile.
   if (shownOn !== today()) Object.assign(state, { month: monthStart(today()), week: weekStart(today()) });
   shownOn = today();

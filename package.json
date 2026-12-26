@@ -8,6 +8,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@fontsource-variable/inter-tight": "6.0.0",
     "@supabase/supabase-js": "2.121.0",
     "@tesseract.js-data/vie": "1.0.0",
     "tesseract.js": "7.0.0"
