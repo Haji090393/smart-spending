@@ -5,11 +5,11 @@ import { suggestLabel } from './labels.js';
 import { formatMoney, parseAmount } from './money.js';
 import { pictureOf } from './icons.js';
 import { KINDS, budgetAt, budgetRow, scopeOf } from './plan.js';
-import { busy, h, tile } from './ui.js';
+import { busy, field, h, tile } from './ui.js';
 
 export const state = {};
 export const reset = (user = null) => Object.assign(state, {
-  user, tab: 'out', objective: null, wallet: null, setup: null,
+  user, tab: 'out', objective: null, reportAll: false, wallet: null, setup: null,
   objectives: [], wallets: [], labels: [], settings: {}, favourites: [], supplies: [], choices: [], totals: [],
   month: monthStart(today()), rows: [], thisMonth: [], thisWeek: [], filter: null, movements: [], balances: [],
   week: weekStart(today()), weekRows: [], pickedDay: null, budgets: [], plan: null,
@@ -75,25 +75,39 @@ function remembered() {
   try { const id = localStorage.getItem(KEY); return state.objectives.some((o) => o.id === id) ? id : null; } catch { return null; }
 }
 export function choose(id) {
-  Object.assign(state, { objective: id, filter: null, wallet: null });
+  Object.assign(state, { objective: id, reportAll: false, filter: null, wallet: null });
   try { localStorage.setItem(KEY, id); } catch { /* private window */ }
   app.render();
 }
 
 // ---------- Shared inputs ----------
 
-// Labels grouped by wallet, with the open objective first.
-export function labelSelect(value, name = 'label') {
-  const several = state.objectives.length > 1;
-  const first = scope();
-  const all = [first, ...state.objectives.filter((o) => o.id !== first.objective.id).map((o) => scope(o.id))];
-  const option = (l) => h('option', { value: l.id }, l.name);
-  const select = h('select', { name, 'aria-label': 'Label' }, h('option', { value: '' }, 'No label'), all.map((s) => [
-    s.wallets.map((w) => { const inside = s.labelsIn(w); return inside.length > 0 && h('optgroup', { label: several ? `${s.name}: ${w.name}` : w.name }, inside.map(option)); }),
-    s.loose.length > 0 && h('optgroup', { label: 'Not in a wallet' }, s.loose.map(option)),
-  ]));
-  select.value = value ?? '';
+// Labels grouped by wallet, with the open objective first. With an objective,
+// only its own labels, and those in no wallet.
+export function labelSelect(value, objective) {
+  const select = h('select', { name: 'label', 'aria-label': 'Label' });
+  fillLabels(select, value, objective);
   return select;
+}
+export function fillLabels(select, value, objective) {
+  const several = !objective && state.objectives.length > 1;
+  const first = scope(objective);
+  const all = [first, ...(several ? state.objectives.filter((o) => o.id !== first.objective.id).map((o) => scope(o.id)) : [])];
+  const option = (l) => h('option', { value: l.id }, l.name);
+  const loose = state.labels.filter((l) => !l.wallet_id);
+  select.replaceChildren(h('option', { value: '' }, 'No label'),
+    ...all.flatMap((s) => s.wallets.filter((w) => s.labelsIn(w).length).map((w) => h('optgroup', { label: several ? `${s.name}: ${w.name}` : w.name }, s.labelsIn(w).map(option)))),
+    ...(loose.length ? [h('optgroup', { label: 'Not in a wallet' }, loose.map(option))] : []));
+  select.value = value ?? '';
+  if (select.selectedIndex < 0) select.value = '';
+}
+
+// Which objective a spending is for. Left out while there is only one.
+export function objectivePicker(id, onchange) {
+  const select = h('select', { name: 'objective', onchange: () => onchange(select.value) },
+    state.objectives.map((o) => scope(o.id)).map((s) => h('option', { value: s.objective.id }, s.name)));
+  select.value = id;
+  return state.objectives.length > 1 && field('Objective', select);
 }
 
 // Shows how the typed amount is understood, so 45 is not mistaken for 45k.
@@ -120,10 +134,12 @@ export function confirmDelete(button, task) {
   button.textContent = 'Tap again to delete';
 }
 
-// Tabs for the objectives a person has. With all, the others can be added.
-export function objectiveTabs(add) {
+// Tabs for the objectives a person has. With add, the missing ones can be
+// added. With all, they can also be seen together: { on, pick }.
+export function objectiveTabs({ add, all } = {}) {
   const own = Object.keys(KINDS).map((kind) => [kind, state.objectives.find((o) => o.kind === kind)]);
-  return h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Objective' }, own.map(([kind, o]) => (o
-    ? h('button', { type: 'button', 'aria-pressed': String(o.id === scope().objective.id), onclick: () => choose(o.id) }, h('i', { class: `dot ${kind}` }), KINDS[kind].name)
+  const tab = (on, name, kind, onclick) => h('button', { type: 'button', 'aria-pressed': String(on), onclick }, kind && h('i', { class: `dot ${kind}` }), name);
+  return h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Objective' }, all && tab(all.on, 'All', null, all.pick), own.map(([kind, o]) => (o
+    ? tab(!all?.on && o.id === scope().objective.id, KINDS[kind].name, kind, () => choose(o.id))
     : add && h('button', { type: 'button', 'aria-label': `Add ${KINDS[kind].name}`, onclick: () => add(kind) }, `+ ${KINDS[kind].name}`))));
 }

@@ -84,6 +84,23 @@ export function scopeOf(data, id) {
   };
 }
 
+// Every objective seen as one, for a report over all of them. The weekly goal
+// is only given when each objective has one, or it would look too easy to meet.
+export function combine(scopes) {
+  const goals = scopes.map((s) => s.objective.weekly_goal);
+  const names = scopes.flatMap((s) => s.labels.map((l) => l.name));
+  return {
+    spent: (rows) => scopes.flatMap((s) => s.spent(rows)),
+    setAside: (rows) => scopes.flatMap((s) => s.setAside(rows)),
+    isGiven: (row) => scopes.some((s) => s.isGiven(row)),
+    fixed: new Set(scopes.flatMap((s) => [...s.fixed])),
+    // Two objectives can both have a label such as Rent.
+    labels: scopes.flatMap((s) => s.labels.map((l) => ({ ...l, name: names.filter((n) => n === l.name).length > 1 ? `${l.name} (${s.name})` : l.name }))),
+    limits: scopes.flatMap((s) => limitsOf(s).map((l) => ({ ...l, name: `${s.name}: ${l.name}` }))),
+    goal: goals.every((g) => g !== null) ? goals.reduce((a, b) => a + b, 0) : null,
+  };
+}
+
 export const inWallet = (scope, wallet, rows) => rows.filter((r) => scope.wallet(r)?.id === wallet.id);
 
 // What is left of a month: money set aside is taken off before spending.

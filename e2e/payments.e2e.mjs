@@ -404,7 +404,7 @@ group('The app in a browser', {
         await tap('Not counted'); assert.equal(await rows.count(), 2);
         await tap('All'); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.locator('#sheet').getByText('Techcombank and Grab').first().waitFor(); await tap('Close');
         if (colorScheme === 'light') { // typed in the app, then a bank payment marked as a transfer and back
-          await page.getByRole('textbox').first().fill('30k ads for business'); await tap('Add'); await page.getByText('Saved 30.000đ.').waitFor(); assert.equal(await page.locator('.tile.business').count(), 2);
+          await page.getByRole('textbox').first().fill('30k ads for business'); await tap('Add'); await page.getByText('Saved 30.000đ in Business.').waitFor(); assert.equal(await page.locator('.tile.business').count(), 2);
           await page.getByRole('button', { name: /gui xe/ }).click(); await tap('This was my own transfer'); await page.locator('#sheet').getByRole('button', { name: 'This was my own transfer' }).click(); await page.getByText('Marked as your own').waitFor();
           assert.equal(await page.getByRole('button', { name: /gui xe/ }).count(), 0);
           await tap('Money in'); await page.getByRole('button', { name: /Techcombank to your account/ }).click(); await tap('This wasn’t a transfer'); await page.getByText('No longer a transfer.').waitFor();

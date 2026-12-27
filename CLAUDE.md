@@ -55,7 +55,8 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/js/state.js` | What the app knows, loading, shared inputs |
 | `public/js/app.js` | Money out, report, supplies, alerts, login, navigation |
 | `public/js/budget.js`, `setup.js` | Budget screen and the budget of a new month, first-time setup |
-| `public/js/receipt.js`, `ocr.js` | Reading receipts and payment screenshots |
+| `public/js/ocr.js` | Finds, turns and flattens the paper in a photo, then reads it in four ways |
+| `public/js/receipt.js` | Turns that text into details. Each one is voted on by the readings |
 | `supabase/functions/telegram` | The bot. It imports the shared files, so they must not use browser features |
 | `supabase/migrations` | The database, in order |
 
