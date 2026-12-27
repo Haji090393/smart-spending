@@ -1,0 +1,278 @@
+// Every payment scenario, from the phone's notification to the Money page:
+// the real bot, database rules and page, with a stand-in for Telegram.
+// Usage: setup.sh <folder>, then node e2e/payments.e2e.mjs <folder>
+// All names, accounts and amounts here are made up.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { moneyList } from '../public/js/payments.js';
+
+const LAB = process.argv[2];
+const REPO = fileURLToPath(new URL('..', import.meta.url));
+const SECRET = 'x'.repeat(40);
+const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const sign = (claims) => { const head = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`; return `${head}.${crypto.createHmac('sha256', SECRET).update(head).digest('base64url')}`; };
+const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+const sql = (query) => execFileSync('psql', ['-h', '/tmp', '-p', '5544', '-U', 'postgres', '-d', 'lab', '-Atqc', query]).toString().trim();
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const vietnamDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(date);
+const GAP_WAIT = 400;
+
+// ---------- Stand-ins ----------
+const sent = []; // what the bot sent to Telegram
+let nextMessage = 100;
+let telegramFails = 0;
+let databaseFails = false;
+const server = http.createServer((request, response) => {
+  const chunks = [];
+  request.on('data', (c) => chunks.push(c)).on('end', () => {
+    const body = Buffer.concat(chunks);
+    if (request.url.startsWith('/bot')) {
+      response.setHeader('content-type', 'application/json');
+      if (telegramFails > 0) { telegramFails -= 1; return response.end('{"ok":false,"error_code":429,"description":"busy"}'); }
+      const message = { method: request.url.split('/').pop(), ...JSON.parse(body) };
+      message.message_id ??= nextMessage += 1;
+      sent.push(message);
+      return response.end(JSON.stringify({ ok: true, result: { message_id: message.message_id } }));
+    }
+    if (databaseFails && request.url.includes('/rpc/log_payment')) { response.writeHead(500, { 'content-type': 'application/json' }); return response.end('{"message":"down"}'); }
+    const proxy = http.request({ port: 3001, path: request.url.replace('/rest/v1', ''), method: request.method, headers: request.headers }, (r) => { response.writeHead(r.statusCode, r.headers); r.pipe(response); });
+    proxy.on('error', () => { response.writeHead(502); response.end(); });
+    return proxy.end(body);
+  });
+}).listen(3002);
+let logs = '';
+const run = (command, args, env, cwd = LAB) => {
+  const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', () => {}); child.stderr.on('data', (d) => { logs += d; });
+  return child;
+};
+const children = [
+  run('./postgrest', [], { PGRST_DB_URI: 'postgres://postgres@127.0.0.1:5544/lab', PGRST_DB_SCHEMAS: 'public', PGRST_DB_ANON_ROLE: 'anon', PGRST_JWT_SECRET: SECRET, PGRST_SERVER_PORT: '3001' }),
+  run('./node_modules/.bin/deno', ['run', '-A', '--no-lock', '--node-modules-dir=none', `${REPO}supabase/functions/telegram/index.ts`], { GAP_WAIT_MS: String(GAP_WAIT), TELEGRAM_BOT_TOKEN: 'T', TELEGRAM_API: 'http://127.0.0.1:3002', SUPABASE_URL: 'http://127.0.0.1:3002', SUPABASE_SERVICE_ROLE_KEY: sign({ role: 'service_role' }) }),
+  run('node', ['scripts/serve.mjs'], { SUPABASE_URL: 'http://127.0.0.1:3002', SUPABASE_KEY: 'anon', PORT: '4173' }, REPO),
+];
+const BOT = 'http://127.0.0.1:8000/telegram';
+
+// ---------- One made-up person per scenario ----------
+let people = 0;
+let lastUpdate = 0;
+const plainMoney = (n) => Math.abs(n).toLocaleString('en-US');
+function person() {
+  people += 1;
+  const n = people;
+  const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  let key = sha(`key ${n}`).slice(0, 48);
+  sql(`insert into auth.users values ('${id}'); insert into telegram_accounts (user_id, chat_id) values ('${id}', ${n});
+    insert into settings (user_id) values ('${id}'); insert into payment_keys (user_id, key_hash, used_at) values ('${id}', '${sha(key)}', now());
+    insert into objectives (user_id, kind, position) values ('${id}', 'personal', 0), ('${id}', 'business', 1);
+    insert into wallets (user_id, objective_id, name) select '${id}', id, 'Essentials' from objectives where user_id = '${id}' and kind = 'personal';
+    insert into wallets (user_id, objective_id, name) select '${id}', id, 'Operations' from objectives where user_id = '${id}' and kind = 'business';
+    insert into labels (user_id, wallet_id, name) select '${id}', id, l from wallets, unnest(array['Food & drink', 'Transport']) l where user_id = '${id}' and name = 'Essentials';
+    insert into labels (user_id, wallet_id, name) select '${id}', id, 'Meals' from wallets where user_id = '${id}' and name = 'Operations'`);
+  const telegram = (update) => fetch(BOT, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': sha('T:webhook') }, body: JSON.stringify(update) });
+  const me = {
+    id, n,
+    setKey(value) { key = value; },
+    // Everything the bot wrote to this person since the last call.
+    read() { const mine = sent.filter((m) => m.chat_id === n && !m.seen); mine.forEach((m) => { m.seen = true; }); return mine; },
+    async notify(app, title, text, extra = {}) {
+      const response = await fetch(`${BOT}/payment`, { method: 'POST', body: JSON.stringify({ key, app, title, text, ...extra }) });
+      return response.status;
+    },
+    tcb: (amount, balance, note = 'x', account = '19000000001234') => me.notify('Techcombank', `${amount < 0 ? '-' : '+'} VND ${plainMoney(amount)}`, `Tài khoản: ${account}\nSố dư: VND ${plainMoney(balance)}\n${note}`),
+    msb: (amount, balance, note = 'x') => me.notify('MSB', 'MSB', `TK 0123xxx789 ${amount < 0 ? '-' : '+'}${plainMoney(amount)}VND luc 12:05. So du ${plainMoney(balance)}VND. ND: ${note}`),
+    grab: (amount) => me.notify('Grab', 'Your GrabFood order has been confirmed', `VND ${plainMoney(amount).replaceAll(',', '.')} has been charged to your card 1111.`),
+    say: (text) => telegram({ message: { message_id: lastUpdate += 1, chat: { id: n, type: 'private' }, text } }),
+    // Presses the newest button with this text.
+    async press(text) {
+      const message = sent.findLast((m) => m.chat_id === n && m.reply_markup?.inline_keyboard.flat().some((b) => b.text === text));
+      assert.ok(message, `no button “${text}”`);
+      const { callback_data } = message.reply_markup.inline_keyboard.flat().find((b) => b.text === text);
+      await telegram({ callback_query: { id: 'q', data: callback_data, message: { message_id: message.message_id, chat: { id: n, type: 'private' } } } });
+    },
+    // Moves everything so far into the past.
+    age: (time) => sql(`update payments set created_at = created_at - interval '${time}', placed_at = placed_at - interval '${time}' where user_id = '${id}'; update spendings set created_at = created_at - interval '${time}' where user_id = '${id}'`),
+    spending: () => sql(`select string_agg(amount || ' ' || note, ', ' order by created_at, amount) from spendings where user_id = '${id}'`),
+    async get(path) { const r = await fetch(`http://127.0.0.1:3001/${path}`, { headers: { authorization: `Bearer ${sign({ role: 'authenticated', sub: id })}` } }); return [r.status, await r.json()]; },
+    // The Money page's own list, read with this person's rights.
+    async money() {
+      const [[, movements], [, rows]] = await Promise.all([me.get('movements?order=placed_at'), me.get('spendings')]);
+      const list = moneyList(movements, rows, (at) => vietnamDay(new Date(at)));
+      return { in: list.in, out: list.out, check: list.rows.filter((r) => r.check).map((r) => `${r.name} ${r.amount}`), rows: list.rows };
+    },
+  };
+  return me;
+}
+const texts = (messages) => messages.map((m) => m.text).filter(Boolean).join('\n---\n');
+
+const scenarios = [];
+const group = (title, list) => Object.entries(list).forEach(([name, test]) => scenarios.push({ title, name, test }));
+
+group('One payment', {
+  'A Techcombank payment is saved, shown and linked': async (p) => {
+    await p.tcb(-45000, 955000, 'an trua'); assert.match(texts(p.read()), /✅ 45\.000đ · an trua[\s\S]*Số dư/);
+    assert.equal(p.spending(), '45000 an trua'); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [0, 45000, []]); assert.equal(m.rows[0].status, 'In your spending');
+  },
+  'A Grab payment on its own is saved': async (p) => { await p.grab(45000); assert.equal(p.spending(), '45000 GrabFood'); },
+  'An MSB payment is saved': async (p) => { await p.msb(-45000, 955000, 'an trua'); assert.equal(p.spending(), '45000 an trua'); },
+  'A Be ride whose text can’t be read is shown, not saved': async (p) => { await p.notify('Be', 'Chuyến đi hoàn tất', 'Tổng cộng 52.000đ'); assert.match(texts(p.read()), /can't read[\s\S]*52\.000đ/); assert.equal(p.spending(), ''); },
+  'Changing the label keeps the link, and is remembered': async (p) => {
+    await p.tcb(-45000, 955000, 'zzz'); await p.press('Food & drink'); let m = await p.money(); assert.deepEqual([m.out, m.check], [45000, []]);
+    await p.tcb(-45000, 910000, 'zzz'); assert.match(texts(p.read()), /Essentials · Food & drink[\s\S]*Số dư: VND 910,000|Số dư: VND 910,000/);
+    assert.equal(sql(`select count(*) from spendings where user_id='${p.id}' and label_id is not null`), '2');
+  },
+  'A new amount in the app is shown beside the bank’s amount': async (p) => {
+    await p.tcb(-90000, 910000, 'an toi'); sql(`update spendings set amount = 45000 where user_id='${p.id}'`);
+    const m = await p.money(); assert.equal(m.rows[0].status, 'In your spending as 45.000đ'); assert.equal(m.out, 90000);
+  },
+  'Undo removes the spending but keeps the bank record': async (p) => {
+    await p.tcb(-45000, 955000, 'an trua'); await p.press('Undo'); assert.equal(p.spending(), '');
+    const m = await p.money(); assert.equal(m.out, 45000); assert.equal(m.rows[0].status, 'Removed from your spending'); assert.deepEqual(m.check, []);
+  },
+});
+
+group('One payment, two apps', {
+  'Techcombank first, then Grab: counted once, with Grab’s description': async (p) => {
+    await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.grab(45000); assert.equal(p.spending(), '45000 GrabFood');
+    const m = await p.money(); assert.deepEqual([m.out, m.check, m.rows.length, m.rows[0].apps], [45000, [], 1, ['Techcombank', 'Grab']]);
+  },
+  'Grab first, then Techcombank: counted once': async (p) => { await p.grab(45000); await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); assert.equal(p.spending(), '45000 GrabFood'); assert.equal((await p.money()).out, 45000); },
+  'Both at the same moment: counted once': async (p) => { await Promise.all([p.grab(45000), p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA')]); assert.equal(p.spending(), '45000 GrabFood'); },
+  'Two equal orders, mixed up: counted twice, not four times': async (p) => {
+    await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.tcb(-45000, 910000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.notify('Grab', 'Your GrabFood order has been confirmed', 'VND 45.000 has been charged to your card 1111. Order 2');
+    assert.equal(p.spending(), '45000 GrabFood, 45000 GrabFood'); assert.equal((await p.money()).out, 90000);
+  },
+  'Neither names the other, answer Yes: counted twice': async (p) => {
+    await p.tcb(-45000, 955000, 'QR COM TAM'); await p.grab(45000); assert.match(texts(p.read()), /already showed the same amount/);
+    assert.deepEqual((await p.money()).check, ['GrabFood 45000']); await p.press('Yes, save it'); const m = await p.money(); assert.deepEqual([m.out, m.check], [90000, []]);
+  },
+  'Neither names the other, answer No: counted once': async (p) => { await p.tcb(-45000, 955000, 'QR COM TAM'); await p.grab(45000); await p.press('No'); assert.equal(p.spending(), '45000 QR COM TAM'); const m = await p.money(); assert.deepEqual([m.out, m.check], [45000, []]); },
+  'The second app is 30 minutes late: the bot asks': async (p) => { await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); p.age('30 minutes'); await p.grab(45000); assert.match(texts(p.read()), /same amount/); assert.equal(p.spending(), '45000 Grab'); },
+  'Another equal order hours later, seen by both apps: counted again': async (p) => {
+    await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.grab(45000); p.age('2 hours'); await p.tcb(-45000, 910000, 'THANH TOAN QUA MOCA'); await p.grab(45000);
+    assert.equal(p.spending(), '45000 GrabFood, 45000 GrabFood');
+  },
+  'Removed, then the second app arrives: stays removed': async (p) => { await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Undo'); await p.grab(45000); assert.equal(p.spending(), ''); assert.equal((await p.money()).out, 45000); },
+  'Label changed before Grab arrives: the choice stays': async (p) => {
+    await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Change label'); await p.press('Food & drink'); await p.grab(45000);
+    assert.equal(sql(`select l.name from spendings s join labels l on l.id = s.label_id where s.user_id='${p.id}'`), 'Food & drink');
+  },
+});
+
+group('Typed by hand as well', {
+  'Typed first, then the notification, answer No: counted once': async (p) => { await p.say('45k lunch'); await p.tcb(-45000, 955000, 'QR COM TAM'); assert.match(texts(p.read()), /logged the same amount/); await p.press('No'); assert.equal(p.spending(), '45000 lunch'); const m = await p.money(); assert.deepEqual([m.out, m.check, m.rows.length], [45000, [], 1]); },
+  'Typed first, then the notification, answer Yes: counted twice': async (p) => { await p.say('45k lunch'); await p.tcb(-45000, 955000, 'QR COM TAM'); await p.press('Yes, save it'); const m = await p.money(); assert.deepEqual([m.out, m.check], [90000, []]); },
+  'Notification first, then typed in Telegram: the bot offers to join them': async (p) => {
+    await p.tcb(-45000, 955000, 'QR COM TAM'); await p.say('45k lunch'); assert.match(texts(p.read()), /same amount/);
+    await p.press('Same payment'); assert.equal(p.spending(), '45000 lunch'); const m = await p.money(); assert.deepEqual([m.out, m.check, m.rows.length], [45000, [], 1]);
+  },
+  'Notification first, then typed in the app: To check shows it': async (p) => {
+    await p.tcb(-45000, 955000, 'QR COM TAM'); await wait(20); sql(`insert into spendings (user_id, amount, note, spent_on, source) values ('${p.id}', 45000, 'lunch', '${vietnamDay(new Date())}', 'quick')`);
+    assert.deepEqual((await p.money()).check, ['lunch 45000']);
+  },
+  'Notification first, then typed, answer Keep both: counted twice': async (p) => { await p.tcb(-45000, 955000, 'QR COM TAM'); await p.say('45k lunch'); await p.press('Keep both'); const m = await p.money(); assert.deepEqual([m.out, m.check], [90000, []]); },
+  'Seen by two apps, then typed: joined into one': async (p) => { await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.say('45k lunch'); await p.press('Same payment'); await p.press('Same payment'); assert.equal(p.spending(), '45000 lunch'); assert.equal((await p.money()).rows.length, 1); },
+  'Cash typed by hand with another amount: just listed': async (p) => { await p.tcb(-45000, 955000, 'QR COM TAM'); await p.say('20k banh mi'); const m = await p.money(); assert.deepEqual([m.out, m.check], [65000, []]); assert.doesNotMatch(texts(p.read()), /same amount/); },
+});
+
+group('Money in', {
+  'Money in is listed, never spending': async (p) => { await p.tcb(500000, 1500000, 'NGUYEN VAN A chuyen tien'); assert.match(texts(p.read()), /500\.000đ came into Techcombank/); assert.equal(p.spending(), ''); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [500000, 0, []]); },
+  'A refund points at the spending, which can be removed': async (p) => { await p.tcb(-45000, 955000, 'QR COM TAM'); await p.tcb(45000, 1000000, 'hoan tien'); assert.match(texts(p.read()), /refund/); await p.press('Remove spending'); assert.equal(p.spending(), ''); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [45000, 45000, []]); },
+  'A refund for a cancelled order is money in': async (p) => { await p.tcb(45000, 1045000, 'HOAN TIEN DON HANG DA HUY'); assert.equal((await p.money()).in, 45000); },
+  'Own transfer, out then in: offers to remove it': async (p) => { await p.tcb(-300000, 700000, 'chuyen tien'); await p.msb(300000, 800000, 'chuyen tien'); await p.press('Remove spending'); assert.equal(p.spending(), ''); },
+  'Own transfer, in then out: asks before saving': async (p) => { await p.msb(300000, 800000, 'chuyen tien'); await p.tcb(-300000, 700000, 'chuyen tien'); assert.match(texts(p.read()), /just came into MSB/); await p.press('No'); assert.equal(p.spending(), ''); assert.deepEqual((await p.money()).check, []); },
+  'A MoMo top-up asks first, and the payment from MoMo is counted once': async (p) => { await p.tcb(-300000, 700000, 'NAP TIEN VAO VI MOMO'); assert.match(texts(p.read()), /e-wallet/); await p.press('No'); await p.notify('MoMo', 'Thanh toán thành công', 'Bạn đã thanh toán 60.000đ cho QUAN AN'); assert.equal(p.spending(), '60000 MoMo'); assert.deepEqual((await p.money()).check, []); },
+});
+
+group('Missed, late and repeated notifications', {
+  'A missed payment is noticed, and one tap saves it once': async (p) => {
+    await p.tcb(-10000, 990000, 'a'); await p.tcb(-10000, 948000, 'b'); await wait(GAP_WAIT + 300); assert.match(texts(p.read()), /32\.000đ left Techcombank without/);
+    assert.deepEqual((await p.money()).check, ['Missing 32000']); await p.press('Save it as spending'); await p.press('Save it as spending').catch(() => {}); const m = await p.money(); assert.deepEqual([m.out, m.check], [52000, []]); assert.match(p.spending(), /32000/);
+  },
+  'Missed money in is noticed': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-10000, 1080000, 'b'); await wait(GAP_WAIT + 300); assert.match(texts(p.read()), /100\.000đ came into/); assert.deepEqual((await p.money()).check, ['Missing 100000']); },
+  'Late by minutes: the warning is withdrawn': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-10000, 948000, 'b'); await wait(GAP_WAIT + 300); await p.tcb(-32000, 958000, 'c'); assert.match(texts(p.read()), /arrived after all/); assert.deepEqual((await p.money()).check, []); },
+  'Late, after it was saved by hand: one tap removes the extra one': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-10000, 948000, 'b'); await wait(GAP_WAIT + 300); await p.press('Save it as spending'); await p.tcb(-32000, 958000, 'c'); await p.press('Remove the extra one'); const m = await p.money(); assert.deepEqual([m.out, m.check], [52000, []]); },
+  'Two missing and saved as one, then one arrives: only the rest stays': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-10000, 938000, 'd'); await wait(GAP_WAIT + 300); await p.press('Save it as spending'); await p.tcb(-32000, 958000, 'b'); assert.equal((await p.money()).check.length, 1); await p.press('Keep only the rest'); const m = await p.money(); assert.deepEqual([m.out, m.check], [62000, []]); },
+  'Arriving in the wrong order: no warning': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-3000, 984000, 'd'); await p.tcb(-1000, 989000, 'b'); await p.tcb(-2000, 987000, 'c'); await wait(GAP_WAIT + 300); assert.doesNotMatch(texts(p.read()), /without a notification/); assert.deepEqual((await p.money()).check, []); },
+  'Five at the same moment: all saved, no warning': async (p) => { await p.tcb(-1000, 999000, 'z'); await Promise.all([1, 2, 3, 4, 5].map((i) => p.tcb(-1000, 999000 - i * 1000, `n${i}`))); await wait(GAP_WAIT + 300); assert.equal((await p.money()).out, 6000); assert.doesNotMatch(texts(p.read()), /without a notification/); },
+  'The same notification sent twice: counted once': async (p) => { await p.tcb(-45000, 955000, 'a'); await p.tcb(-45000, 955000, 'a'); await p.grab(20000); await p.grab(20000); assert.equal((await p.money()).out, 65000); },
+  'Two real payments with the same text: counted twice': async (p) => { await p.tcb(-5000, 995000, 'gui xe'); await p.tcb(-5000, 990000, 'gui xe'); assert.equal((await p.money()).out, 10000); },
+  'Two accounts at one bank don’t disturb each other': async (p) => { await p.tcb(-5000, 995000, 'a'); await p.tcb(-5000, 95000, 'b', '19000000005678'); await p.tcb(-5000, 990000, 'c'); await wait(GAP_WAIT + 300); assert.doesNotMatch(texts(p.read()), /without/); },
+  'Answered the next day: dated on the day it was paid': async (p) => { await p.tcb(-300000, 700000, 'NAP TIEN VAO VI MOMO'); p.age('1 day'); await p.press('Yes, save it'); assert.equal(sql(`select spent_on from spendings where user_id='${p.id}'`), vietnamDay(new Date(Date.now() - 864e5))); },
+});
+
+group('Notifications that are not payments', {
+  'A login code is never shown or saved': async (p) => { await p.notify('Techcombank', 'Mã OTP', 'Mã OTP của bạn là 135790. Giao dịch - VND 45,000'); const t = texts(p.read()); assert.doesNotMatch(t, /135790/); assert.match(t, /hidden/); assert.equal(p.spending(), ''); },
+  'A failed payment, a hold and an offer are shown, not saved': async (p) => { await p.notify('Techcombank', 'Techcombank', 'Giao dịch - VND 45,000 không thành công'); await p.notify('Grab', '₫70000.00 is currently on hold', 'You will only be charged the final amount'); await p.notify('Grab', 'Giảm ngay 50.000đ', 'Đặt GrabFood hôm nay'); assert.equal(p.read().length, 3); assert.equal(p.spending(), ''); },
+  'A hold, then a different final price: only the final price': async (p) => { await p.notify('Grab', '₫70000.00 is currently on hold', 'You will only be charged the final amount'); await p.grab(74000); assert.equal(p.spending(), '74000 GrabFood'); },
+  'An empty notification explains what to check': async (p) => { await p.notify('Techcombank', '', ''); assert.match(texts(p.read()), /without its text/); },
+  'Odd characters are shown as plain text': async (p) => { await p.tcb(-45000, 955000, '<img src=x onerror=alert(1)> "\'; drop table x'); assert.match(p.spending(), /<img/); },
+  'A full account number never reaches Telegram': async (p) => { await p.tcb(-45000, 955000, 'an trua'); assert.doesNotMatch(texts(p.read()), /19000000001234/); },
+});
+
+group('When something is broken', {
+  'Telegram is busy: tried again, nothing lost': async (p) => { telegramFails = 1; await p.tcb(-45000, 955000, 'an trua'); assert.match(texts(p.read()), /45\.000đ/); assert.equal(p.spending(), '45000 an trua'); },
+  'Telegram is down: still saved, and on the Money page': async (p) => { telegramFails = 3; await p.tcb(-45000, 955000, 'an trua'); telegramFails = 0; assert.equal((await p.money()).out, 45000); },
+  'The database is down: the bot says it was not saved': async (p) => { databaseFails = true; const status = await p.tcb(-45000, 955000, 'an trua'); databaseFails = false; assert.equal(status, 500); assert.match(texts(p.read()), /could not save/); },
+  'The database missed one: the next notification reveals it': async (p) => { await p.tcb(-1000, 1000000, 'a'); databaseFails = true; await p.tcb(-45000, 955000, 'b'); databaseFails = false; await p.tcb(-5000, 950000, 'c'); await wait(GAP_WAIT + 300); assert.match(texts(p.read()), /45\.000đ left/); },
+  'A wrong key is refused': async (p) => { p.setKey('0'.repeat(48)); assert.equal(await p.tcb(-45000, 955000, 'a'), 401); assert.equal(p.read().length, 0); },
+  '/auto_off stops it, and a new key from /auto replaces the old one': async (p) => {
+    await p.say('/auto_off'); assert.equal(await p.tcb(-45000, 955000, 'a'), 401); await p.say('/auto');
+    const fresh = p.read().at(-1).reply_markup.inline_keyboard[1][0].copy_text.text; assert.equal(await p.tcb(-45000, 955000, 'a'), 401); p.setKey(fresh); assert.equal(await p.tcb(-45000, 955000, 'a'), 200); assert.match(texts(p.read()), /iPhone is connected/);
+  },
+  'Broken data from the phone is refused': async () => { const r = await fetch(`${BOT}/payment`, { method: 'POST', body: '{oops' }); assert.equal(r.status, 401); },
+});
+
+group('Privacy and totals', {
+  'Two people with the same payment never mix': async (p) => { const other = person(); await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await other.grab(45000); assert.equal(p.spending(), '45000 Grab'); assert.equal(other.spending(), '45000 GrabFood'); assert.equal((await p.get('movements?select=id'))[1].length, 1); },
+  'The app can’t read keys or change bank records': async (p) => { await p.tcb(-45000, 955000, 'a'); assert.equal((await p.get('payment_keys'))[0], 403); assert.equal((await p.get('payments?select=fingerprint'))[0], 403); const r = await fetch(`http://127.0.0.1:3001/payments?user_id=eq.${p.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${sign({ role: 'authenticated', sub: p.id })}` } }); assert.equal(r.status, 403); },
+  'Today’s total, the /money list and the Money page agree': async (p) => { await p.tcb(500000, 1500000, 'luong'); await p.tcb(-45000, 1455000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.say('20k banh mi'); p.read(); await p.say('/today'); assert.match(texts(p.read()), /65\.000đ/); await p.say('/money'); const t = texts(p.read()); assert.match(t, /In: 500\.000đ\nOut: 65\.000đ/); const m = await p.money(); assert.deepEqual([m.in, m.out], [500000, 65000]); },
+  'A limit crossed by a notification warns at once': async (p) => { sql(`update labels set monthly_limit = 100000 where user_id='${p.id}' and name = 'Food & drink'`); await p.say('10k lunch'); await p.tcb(-95000, 905000, 'lunch'); assert.match(texts(p.read()), /over its limit/); },
+  'The full text is not in the database or the logs': async (p) => { await p.tcb(-45000, 955000, 'an trua APPCODE 424242'); assert.equal(sql(`select count(*) from payments t where t::text ~ '424242|19000000001234|Tài khoản'`), '0'); assert.doesNotMatch(logs, /424242|19000000001234/); },
+});
+
+group('The Money page in a browser', {
+  'Rows, filters, and opening a spending, at 360 px, light and dark': async (p) => {
+    await p.tcb(500000, 1500000, 'NGUYEN VAN A <b>luong</b>'); await p.tcb(-45000, 1455000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.tcb(-10000, 1413000, 'gui xe'); await p.say('10k gui xe');
+    const { chromium } = createRequire('/')('playwright');
+    const browser = await chromium.launch();
+    try {
+      for (const colorScheme of ['light', 'dark']) {
+        const context = await browser.newContext({ viewport: { width: 360, height: 800 }, colorScheme, timezoneId: 'Asia/Ho_Chi_Minh', deviceScaleFactor: 2 });
+        await context.addInitScript(([token, id]) => localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 99999999, expires_at: 9999999999, user: { id, email: 'a@example.com' } })), [sign({ role: 'authenticated', sub: p.id, exp: 9999999999 }), p.id]);
+        const page = await context.newPage(); const errors = [];
+        page.on('console', (m) => m.type() === 'error' && errors.push(m.text())); page.on('pageerror', (e) => errors.push(String(e)));
+        await page.goto('http://localhost:4173'); await page.getByRole('button', { name: 'Money', exact: true }).click();
+        await page.getByText('NGUYEN VAN A <b>luong</b>').waitFor();
+        await page.screenshot({ path: `${LAB}/money-${colorScheme}.png` });
+        assert.deepEqual(await page.locator('.halves .figure').allTextContents(), ['500.000đ', '97.000đ']);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.getByRole('button', { name: 'To check (2)' }).click(); assert.equal(await page.locator('main .list li').count(), 2);
+        await page.getByRole('button', { name: 'In', exact: true }).click(); assert.equal(await page.locator('main .list li').count(), 1);
+        await page.getByRole('button', { name: 'All', exact: true }).click(); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.getByText('from a phone notification').waitFor();
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    } finally { await browser.close(); }
+  },
+});
+
+// ---------- Run ----------
+let failed = 0;
+try {
+  for (let i = 0; i < 80; i += 1) { try { await fetch(BOT); await fetch('http://127.0.0.1:3001/'); break; } catch { await wait(500); } }
+  let title = '';
+  const only = process.argv[3];
+  for (const s of scenarios.filter((x) => !only || x.name.includes(only) || x.title.includes(only))) {
+    if (s.title !== title) console.log(`\n${title = s.title}`);
+    try { await s.test(person()); console.log(`  ok    ${s.name}`); } catch (error) { failed += 1; telegramFails = 0; databaseFails = false; console.log(`  FAIL  ${s.name}\n        ${String(error.message).split('\n').filter(Boolean).slice(0, 8).join('\n        ')}`); }
+  }
+  console.log(`\n${scenarios.length} scenarios, ${failed} failed`);
+} finally {
+  children.forEach((c) => c.kill()); server.close(); server.closeAllConnections();
+}
+process.exit(failed ? 1 : 0);

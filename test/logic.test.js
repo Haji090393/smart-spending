@@ -281,7 +281,7 @@ test('money in and out: one line for each movement, and what does not match', ()
   ], [spend('a', 45000, 'GrabFood'), spend('h', 20000, 'cash')], (t) => t.slice(0, 10));
   assert.deepEqual([list.in, list.out], [5000, 106000]);
   assert.deepEqual(list.rows.map((r) => [r.id, r.status, r.check]), [
-    ['h', 'Logged by you', false], ['d', 'Not in your spending', true], ['c', '', false], ['gap-c', 'No notification arrived', true], ['a', 'In your spending', false],
+    ['h', 'Logged by you', false], ['d', 'Removed from your spending', false], ['c', '', false], ['gap-c', 'No notification arrived', true], ['a', 'In your spending', false],
   ]);
   assert.deepEqual(list.rows.at(-1).apps, ['Techcombank', 'Grab']);
 });

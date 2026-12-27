@@ -69,9 +69,11 @@ export function readPayment({ app: source, title, subtitle, text }) {
   const words = plain(lines.join('\n')).replace(/₫/g, 'd').replace(/[−–]/g, '-');
   const named = APPS.filter((a) => a.key !== app.key && a.named?.test(words));
   const result = { app, kind: 'ignore', amount: null, note: '', names: named.map((a) => a.key), topUp: false, ...(app.bank && bankState(words)) };
-  if (CODE.test(words) || NOT_CHARGED.test(words)) return result;
-
   const signed = words.match(SIGNED);
+  // A bank that writes the new balance did move the money, whatever the
+  // description says, such as a refund for a cancelled order.
+  if (CODE.test(words) || (NOT_CHARGED.test(words) && !(signed && result.balance != null))) return result;
+
   const amounts = [...words.matchAll(UNSIGNED)]
     .filter((m) => !/(so du|\bsd|balance)[^\n]{0,12}$/.test(words.slice(0, m.index)))
     .map((m) => toNumber(m[1] ?? m[2]));
@@ -101,6 +103,9 @@ export function moneyList(movements, spendings, dayOf) {
   const rows = [];
   const byId = new Map();
   const counted = new Map();
+  const spendingOf = new Map(spendings.map((s) => [s.id, s]));
+  // Spending that a late notification counted again.
+  const twice = new Set(movements.filter((m) => m.gap_spending && spendingOf.has(m.gap_spending) && spendingOf.get(m.gap_spending).amount !== -m.gap).map((m) => m.gap_spending));
   for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
     const app = appOf(m.app).name;
     const row = { id: m.id, at: m.created_at, day: dayOf(m.created_at), app, apps: [app] };
@@ -117,15 +122,22 @@ export function moneyList(movements, spendings, dayOf) {
     const type = m.state === 'in' ? 'in' : 'out';
     const status = type === 'in' ? ''
       : spending ? (spending.amount === m.amount ? 'In your spending' : `In your spending as ${formatMoney(spending.amount)}`)
-      : m.state === 'asked' ? 'Answer in Telegram' : 'Not in your spending';
-    const full = { ...row, type, amount: m.amount, name: spending?.shop || spending?.note || m.note || app, spending, status, check: type === 'out' && spending?.amount !== m.amount };
+      : m.state === 'asked' ? 'Answer in Telegram'
+      : m.state === 'skipped' ? 'Not counted, as you answered' : 'Removed from your spending';
+    const full = { ...row, type, amount: m.amount, name: spending?.shop || spending?.note || m.note || app, spending, status, check: type === 'out' && (spending ? spending.amount !== m.amount : m.state === 'asked') };
     rows.push(full);
     byId.set(m.id, full);
     if (spending) counted.set(spending.id, full);
   }
   const known = new Set(movements.map((m) => m.spending?.id));
+  const answered = new Set(movements.flatMap((m) => [m.twin, m.gap_spending]));
+  // The same amount, logged by hand soon after its notification was saved.
+  const repeated = (s) => !answered.has(s.id) && movements.some((m) => m.state === 'saved' && !m.twin && m.spending && m.amount === s.amount && dayOf(m.created_at) === s.spent_on
+    && new Date(s.created_at) > new Date(m.created_at) && new Date(s.created_at) - new Date(m.created_at) < 2 * 3600e3);
   for (const s of spendings) {
-    if (!known.has(s.id)) rows.push({ id: s.id, at: s.created_at, day: s.spent_on, app: null, apps: [], type: 'out', amount: s.amount, name: s.shop || s.note, spending: s, status: 'Logged by you', check: false });
+    if (known.has(s.id)) continue;
+    const check = twice.has(s.id) || repeated(s);
+    rows.push({ id: s.id, at: s.created_at, day: s.spent_on, app: null, apps: [], type: 'out', amount: s.amount, name: s.shop || s.note, spending: s, status: check ? 'Logged by you, may be counted twice' : 'Logged by you', check });
   }
   // Rows of one day keep the bank's order, which can differ from the arrival.
   const order = new Map(rows.map((r, i) => [r, i]));

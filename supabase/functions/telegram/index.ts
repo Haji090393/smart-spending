@@ -153,7 +153,21 @@ async function log(chat: number, user: string, messageId: number, text: string) 
   if (error) throw error;
 
   await confirm(chat, user, row, { month, data, settings, supplies });
+  const same = await notified(user, id);
+  if (same) {
+    await say(chat, `${appOf(same.app).name} already showed the same amount, saved as “${same.spending.note || same.spending.shop || 'no note'}”. Is this the same payment?`, [[{ text: 'Same payment', callback_data: `join:${id}` }, { text: 'Keep both', callback_data: `keep:${id}` }]]);
+  }
   return undefined;
+}
+
+// The payment that a notification had saved shortly before the same amount was
+// typed by hand, unless the person has already told them apart.
+async function notified(user: string, id: string) {
+  const [typed] = await ask(mine('spendings', user).eq('id', id));
+  if (!typed) return undefined;
+  const rows = await ask(mine('movements', user).eq('state', 'saved').eq('amount', typed.amount).is('twin', null).not('spending', 'is', null).neq('id', id)
+    .lt('created_at', typed.created_at).gt('created_at', new Date(Date.parse(typed.created_at) - 2 * 3600e3).toISOString()).order('created_at', { ascending: false }).limit(1));
+  return rows[0] && { ...rows[0], typed };
 }
 
 // Tells the person what was saved, with the limits it crossed and the supplies
@@ -277,8 +291,13 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
   }));
   const amount = formatMoney(read.amount);
 
-  if (saved.found_message_id && chat) {
-    await telegram('editMessageText', { chat_id: chat, message_id: saved.found_message_id, text: `✅ The missing ${amount} arrived after all.${saved.found_spending ? ' You had saved it already, so check that it is not counted twice.' : ''}` });
+  if (saved.found && chat) {
+    const text = `✅ The missing ${amount} arrived after all.`;
+    // The warning was already answered with a spending, so this one is extra.
+    if (saved.found_spending) {
+      const rest = saved.still_missing < 0 ? ` ${formatMoney(-saved.still_missing)} is still missing.` : '';
+      await tell(`${text}${rest} You had saved it already, so it may be counted twice.`, [[{ text: rest ? 'Keep only the rest' : 'Remove the extra one', callback_data: `less:${saved.found}` }]]);
+    } else if (saved.found_message_id) await telegram('editMessageText', { chat_id: chat, message_id: saved.found_message_id, text });
   }
   if (saved.result === 'in' && !saved.twin) await tell(`${amount} came into ${read.app.name}. It is not counted as spending.\n\n${original}`);
   if (saved.result === 'in' && saved.twin) {
@@ -290,7 +309,7 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
     const other = saved.app ? appOf(saved.app).name : '';
     // deno-lint-ignore no-explicit-any
     const why = ({
-      app: `${other} just showed the same amount. Is this another payment?`,
+      app: `${other} already showed the same amount. Is this another payment?`,
       transfer: `The same amount just came into ${other}. Is this a spending?`,
       typed: 'You logged the same amount a short while ago. Is this another payment?',
       top_up: 'This looks like money moved to your e-wallet. Is it a spending?',
@@ -335,6 +354,27 @@ async function press(query: { id: string; data?: string; message?: { message_id:
   if (action === 'skip') {
     await ask(db.from('payments').update({ state: 'skipped' }).eq('id', id).eq('user_id', user).eq('state', 'asked'));
     return edit('Not saved.');
+  }
+  if (action === 'join' || action === 'keep') {
+    const same = await notified(user, id);
+    if (!same) return edit('This was already answered.');
+    if (action === 'keep') {
+      await ask(db.from('payments').update({ twin: id }).eq('id', same.id).eq('user_id', user));
+      return edit('Kept both.');
+    }
+    // The person's own words and label are the better ones.
+    const { typed, spending } = same;
+    const better = { note: typed.note || spending.note, ...(typed.label_id && { label_id: typed.label_id, objective_id: typed.objective_id }) };
+    await ask(db.from('spendings').update(better).eq('id', spending.id).eq('user_id', user));
+    await ask(db.from('spendings').delete().eq('id', id).eq('user_id', user));
+    return edit(`Counted once: ${formatMoney(spending.amount)}${better.note ? ` · ${better.note}` : ''}`);
+  }
+  if (action === 'less') {
+    const [movement] = await ask(mine('payments', user).eq('id', id));
+    if (!movement?.gap_spending) return edit('This was already removed.');
+    const extra = movement.gap < 0 ? db.from('spendings').update({ amount: -movement.gap }) : db.from('spendings').delete();
+    await ask(extra.eq('id', movement.gap_spending).eq('user_id', user));
+    return edit(movement.gap < 0 ? `Changed to ${formatMoney(-movement.gap)}, which is still missing.` : 'Removed the extra one.');
   }
   const data = await planOf(user);
   if (action === 'add') {

@@ -94,12 +94,14 @@ begin
     result := jsonb_build_object('result', 'in', 'twin', twin.id, 'note', coalesce(nullif(twin.note, ''), twin.shop));
   else
     -- The same amount in another app, which hasn't been matched with this app yet.
-    select p.* into twin from public.payments p
+    -- An app that the text names can be late, and then the person is asked.
+    select p.*, p.created_at > now() - interval '10 minutes' as recent into twin from public.payments p
       where p.user_id = p_user and p.app <> p_app and p.amount = p_amount and p.state in ('saved', 'asked')
-        and p.created_at > now() - interval '10 minutes'
+        and (p.created_at > now() - interval '10 minutes'
+          or (p.created_at > now() - interval '3 hours' and (p.app = any (p_names) or p_app = any (p.names))))
         and not exists (select from public.payments m where m.user_id = p_user and m.twin = p.id and m.app = p_app)
-      order by (p.app = any (p_names) or p_app = any (p.names)) desc, p.created_at limit 1;
-    if found and (twin.app = any (p_names) or p_app = any (twin.names)) then
+      order by (p.app = any (p_names) or p_app = any (p.names)) desc, recent desc, p.created_at limit 1;
+    if found and twin.recent and (twin.app = any (p_names) or p_app = any (twin.names)) then
       if p_better then
         -- Keeps what the person changed in the meantime.
         update public.spendings set note = p_note, label_id = p_label, objective_id = p_objective
@@ -123,7 +125,7 @@ begin
         else
           select s.id, null::text as app into twin from public.spendings s
             where s.user_id = p_user and s.amount = p_amount and s.spent_on = p_day and s.created_at > now() - interval '2 hours'
-              and not exists (select from public.payments p where p.user_id = p_user and (p.id = s.id or p.twin = s.id))
+              and not exists (select from public.payments p where p.user_id = p_user and (p.id = s.id or p.twin = s.id or p.gap_spending = s.id))
             order by s.created_at desc limit 1;
           if found then reason := 'typed'; elsif p_top_up then reason := 'top_up'; end if;
         end if;
@@ -144,7 +146,8 @@ begin
 
   update public.payments set balance = p_balance, account = p_account, gap = v_gap, placed_at = v_placed where id = new_id;
   return result || jsonb_build_object('id', new_id, 'gap', v_gap)
-    || case when late.id is not null and late.gap = 0 then jsonb_build_object('found_message_id', late.gap_message_id, 'found_spending', late.gap_spending) else '{}'::jsonb end;
+    || case when late.id is not null and (late.gap = 0 or late.gap_spending is not null)
+      then jsonb_build_object('found', late.id, 'found_message_id', late.gap_message_id, 'found_spending', late.gap_spending, 'still_missing', late.gap) else '{}'::jsonb end;
 end $$;
 revoke execute on function public.log_payment from public, anon, authenticated;
 grant execute on function public.log_payment to service_role;

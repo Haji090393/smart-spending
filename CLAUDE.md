@@ -63,7 +63,7 @@ Swiss / International: one grid, everything flush left, black rules, square corn
 
 ## Test
 
-`npm test` covers the shared rules. For the screens or the database, run the migrations on a local Postgres behind PostgREST, with a stand-in for `auth.uid()`, and start the app with `SUPABASE_URL` and `SUPABASE_KEY`. Skip `0003_telegram_schedule.sql` there, because it needs `pg_cron` and `pg_net`. The bot runs in Deno, and `TELEGRAM_API` can point it at a stand-in. Never test against the live project.
+`npm test` covers the shared rules. For the screens or the database, run the migrations on a local Postgres behind PostgREST, with a stand-in for `auth.uid()`, and start the app with `SUPABASE_URL` and `SUPABASE_KEY`. `e2e/setup.sh <folder>` sets this up, and `node e2e/payments.e2e.mjs <folder>` runs every payment scenario through the bot, the database and the Money page. Skip `0003_telegram_schedule.sql` there, because it needs `pg_cron` and `pg_net`. The bot runs in Deno, and `TELEGRAM_API` can point it at a stand-in. Never test against the live project.
 
 ## Release
 
