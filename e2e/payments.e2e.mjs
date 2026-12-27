@@ -9,7 +9,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { balancesOf, moneyList } from '../public/js/payments.js';
+import { balancesOf, moneyList } from '../public/js/shared/payments.js';
 
 const LAB = process.argv[2];
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -336,6 +336,22 @@ group('The types and budgets in a browser', {
     await page.getByRole('textbox').first().fill('300k dinner for friends'); await tap('Add'); await page.getByText(/It counts in Giving/).waitFor();
     await page.getByRole('textbox').first().click(); await tap('Enter details'); await page.getByLabel('Amount').fill('50k'); await page.getByLabel('Note').fill('gội đầu'); assert.equal(await page.locator('.types [aria-pressed=true]').textContent(), 'Self-care'); await tap('Save'); await page.getByText('Saved 50.000đ.').waitFor();
     assert.deepEqual(errors, []);
+  }),
+  'A scanned receipt goes to the chosen objective, and the report shows all together': (p) => inBrowser(async (browser) => {
+    planned(p); await p.say('200k ads for business');
+    const { page, errors, tap, fits, shot } = await openApp(browser, p);
+    const image = await page.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 900; c.height = 620; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 620); g.fillStyle = '#000'; g.font = '40px sans-serif';
+      [['QUÁN MẪU', ''], ['Cơm gà', '65.000'], ['Trà đá', '10.000'], ['Tổng cộng', '75.000']].forEach(([l, r], i) => { g.fillText(l, 60, 120 + i * 110); g.fillText(r, 640, 120 + i * 110); });
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
+    await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 }); await fits(); await shot('scan', '#sheet');
+    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.getByLabel('Objective').selectOption({ label: 'Business' }); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
+    await tap('Report'); await tap('All'); await page.getByText('By objective').waitFor(); assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await fits(); await shot('report-together');
+    await page.getByRole('button', { name: /^Personal ?0đ/ }).click(); assert.equal(await page.getByText('By objective').count(), 0);
+    // The reader writes notes about its settings and the image as errors.
+    assert.deepEqual(errors.filter((e) => !/^(Warning: Parameter not found|Estimating resolution|Detected \d+ diacritics|Image too small|Line cannot)/.test(e)), []);
   }),
   'The new month: opened from Telegram, set, and December unchanged': (p) => inBrowser(async (browser) => {
     planned(p); await p.say('3200k nhà hàng'); await p.say('200k massage');

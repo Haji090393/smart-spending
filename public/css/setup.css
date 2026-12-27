@@ -1,0 +1,264 @@
+/* First-time setup */
+.progress {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+  margin: 0 0 28px;
+}
+.progress i {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--track);
+}
+.progress .on {
+  background: var(--personal-bar);
+}
+.steps {
+  font-weight: 600;
+}
+.steps .link {
+  font-weight: 500;
+}
+.progress ~ form {
+  margin-top: 20px;
+}
+.progress ~ form.spaced {
+  margin-top: 40px;
+}
+.progress ~ form > * + * {
+  margin-top: 16px;
+}
+form.spaced > label > b {
+  display: block;
+  margin-bottom: 8px;
+}
+.next {
+  margin-top: 28px;
+}
+.setting main {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+.progress ~ form:last-child {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.progress ~ form > .link {
+  align-self: flex-start;
+}
+.progress ~ form > .next {
+  margin-top: auto;
+}
+.progress ~ form > :nth-last-child(2) {
+  margin-bottom: 28px;
+}
+.setting .progress {
+  margin-bottom: 16px;
+}
+.welcoming {
+  background: var(--hero);
+}
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-top: 6px;
+}
+.welcome h1 {
+  font-size: clamp(2.3rem, 12vw, 3.1rem);
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+.welcome .next {
+  margin-top: auto;
+}
+.welcome .link {
+  margin-top: -12px;
+}
+.shares {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+.shares li {
+  display: grid;
+  grid-template-columns: 32px 86px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  height: 38px;
+}
+.shares .tile {
+  width: 32px;
+  height: 32px;
+  background: var(--main);
+}
+.shares .tile svg {
+  width: 18px;
+  height: 18px;
+}
+.shares li > :last-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shares i {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--personal-bar);
+}
+.options {
+  display: grid;
+  gap: 10px;
+}
+.options label {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  border-radius: 24px;
+  background: var(--fill);
+  cursor: pointer;
+}
+.options label:has(:checked) {
+  background: var(--hero);
+}
+.options b {
+  display: block;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin-bottom: 2px;
+}
+.quarters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.quarters button {
+  padding-inline: 0;
+}
+.open {
+  display: flex;
+  align-items: center;
+  background: none;
+  padding: 9px 0;
+  font-weight: 400;
+  text-align: left;
+}
+.open b {
+  display: block;
+  line-height: 1.2;
+  font-weight: 600;
+}
+.open small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.open::after {
+  content: '+';
+  font-size: 1.5rem;
+  padding-left: 12px;
+}
+.open[aria-expanded='true']::after {
+  content: '−';
+}
+.inside {
+  padding: 4px 0 14px;
+}
+.inside .row {
+  margin-top: 8px;
+}
+.split li {
+  padding: 6px 0 12px;
+}
+.split b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.split input {
+  width: 118px;
+  text-align: center;
+  padding: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.split .row {
+  gap: 0;
+}
+.step {
+  background: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  flex: none;
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1;
+}
+.part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  line-height: 1;
+  color: var(--soft);
+}
+.part i {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--personal-bar);
+}
+.total {
+  font-weight: 600;
+}
+.total b {
+  font-size: 1.35rem;
+}
+.goal {
+  background: var(--hero);
+  border-radius: 28px;
+  padding: 8px 20px 16px;
+}
+.goal h2 {
+  font-size: 1rem;
+}
+.goal .big {
+  font-size: 2.3rem;
+  margin-bottom: 8px;
+}
+.goal .link {
+  min-height: 44px;
+}
+.sum {
+  min-height: 34px;
+}
+.sum input {
+  margin-block: 3px;
+  width: 140px;
+  min-height: 44px;
+  text-align: right;
+  background: var(--lift);
+}
+.sum.last {
+  border-top: 1px solid var(--track);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+.path li {
+  display: grid;
+  grid-template-columns: 105px minmax(0, 1fr);
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.path b {
+  font-weight: 600;
+}

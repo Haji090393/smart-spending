@@ -40,31 +40,50 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Only the amount, description, balance and last 4 digits of the account are kept, in `payments`. Login codes are never shown.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
-- Text goes on the page through `h()` in `ui.js`, never as HTML.
+- Text goes on the page through `h()` in `ui/ui.js`, never as HTML.
 
 ## Where things are
 
+| Folder or file | What it holds |
+|---|---|
+| `public/index.html` | The empty page. Every screen is built in JavaScript with `h()` |
+| `public/js/app.js` | Starting, navigation, and which screen is shown |
+| `public/js/screens/` | One file for each screen: Money out, Money in, Budget, the budget of a new month, Report, Supplies, setup, signing in |
+| `public/js/sheets/` | What slides up over a screen: a spending, a scanned image, favourites, a bank movement, editing the budget, alerts, account |
+| `public/js/shared/` | The rules, used by the app **and** the bot. They must not use browser features |
+| `public/js/data/` | `db.js` talks to Supabase. `state.js` holds what the app knows and loads it |
+| `public/js/ui/` | `ui.js` builds elements, rows and sheets. `inputs.js` has inputs that several screens share. `icons.js` has the picture of each type |
+| `public/js/images/` | `ocr.js` finds, turns and flattens the paper in a photo and reads it in four ways. `receipt.js` turns that text into details, which the readings vote on |
+| `public/js/theme.js` | The light or dark choice. A plain script in the head, so that it runs before the page is drawn |
+| `public/css/` | `base`, `components`, `forms`, `frame`, `setup`. Loaded in that order, and later files win |
+| `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `schedule.ts` the evening messages |
+| `supabase/migrations/` | The database, in order. Never change one that was applied |
+| `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios through the bot, the database and the app |
+
+In `public/js/shared`:
+
 | File | What it holds |
 |---|---|
-| `public/js/plan.js` | Objectives, wallets, the suggested sets, and the sums. Shared with the bot |
-| `public/js/report.js`, `alerts.js` | Weekly report, limits, evening message. Shared with the bot |
-| `public/js/money.js`, `dates.js`, `labels.js` | Reading amounts, dates, label suggestions by keyword. Shared with the bot |
-| `public/js/payments.js` | Reading payment notifications, and the list of money in and out. Shared with the bot |
-| `public/js/movements.js` | Money in, and the list in Money out |
-| `public/js/icons.js`, `theme.js` | The picture of each type, and the light or dark choice, which runs before the page is drawn |
-| `public/js/state.js` | What the app knows, loading, shared inputs |
-| `public/js/app.js` | Money out, report, supplies, alerts, login, navigation |
-| `public/js/budget.js`, `setup.js` | Budget screen and the budget of a new month, first-time setup |
-| `public/js/ocr.js` | Finds, turns and flattens the paper in a photo, then reads it in four ways |
-| `public/js/receipt.js` | Turns that text into details. Each one is voted on by the readings |
-| `supabase/functions/telegram` | The bot. It imports the shared files, so they must not use browser features |
-| `supabase/migrations` | The database, in order |
+| `plan.js` | The sums over objectives, wallets, labels and month budgets |
+| `templates.js` | The objectives there are, and the wallets and labels suggested for each |
+| `placing.js`, `labels.js` | Finding the objective and the label from words |
+| `report.js`, `alerts.js` | Weekly report, limits, evening message |
+| `payments.js` | Reading payment notifications, and the list of money in and out |
+| `money.js`, `dates.js` | Reading amounts, and dates |
+
+A file imports only from its own folder or one further down this list: `app.js`, `screens` and `sheets`, `ui`, `data`, `shared`. A screen that has to call back up uses `app.render()` and `app.go()` from `state.js`.
+
+## Code style
+
+- One file for one subject. Split a file when it starts to cover a second one.
+- Layout follows [Prettier](https://prettier.io) with `.prettierrc.json`. It isn't installed here: run `npx prettier@3 --write public scripts test supabase/functions`.
+- Each file opens with a comment that says what it is for. Other comments say why, not what.
 
 There is no framework and no bundler. Keep it that way unless asked.
 
 ## Design
 
-International and minimal, made soft: one grid, everything flush left, white with pastel pink, round shapes, no shadows, no emoji in the app. The typeface is Inter Tight, and each screen has one large figure, in a pink card. All colours are variables at the top of `public/styles.css`.
+International and minimal, made soft: one grid, everything flush left, white with pastel pink, round shapes, no shadows, no emoji in the app. The typeface is Inter Tight, and each screen has one large figure, in a pink card. All colours are variables at the top of `public/css/base.css`.
 
 - In a list, the colour of the round picture is the objective (pink Personal, green Family, blue Business) and the picture is the type. The objective is also written in words.
 - Dark text on every pastel, because white is hard to read there.

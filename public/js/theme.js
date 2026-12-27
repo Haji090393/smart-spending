@@ -2,7 +2,13 @@
 // The choice is 'light', 'dark' or 'phone', and is kept on this device.
 (() => {
   const phone = window.matchMedia('(prefers-color-scheme: dark)');
-  const read = () => { try { return localStorage.getItem('theme') ?? 'light'; } catch { return 'light'; } };
+  const read = () => {
+    try {
+      return localStorage.getItem('theme') ?? 'light';
+    } catch {
+      return 'light';
+    }
+  };
   let choice = read();
   const show = () => {
     const dark = choice === 'dark' || (choice === 'phone' && phone.matches);
@@ -12,7 +18,15 @@
   phone.addEventListener('change', show);
   window.theme = {
     get: () => choice,
-    set: (next) => { choice = next; try { localStorage.setItem('theme', next); } catch { /* private window */ } show(); },
+    set: (next) => {
+      choice = next;
+      try {
+        localStorage.setItem('theme', next);
+      } catch {
+        /* private window */
+      }
+      show();
+    },
   };
   show();
 })();

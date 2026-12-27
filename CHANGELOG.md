@@ -1,5 +1,10 @@
 # Changelog
 
+## Clean structure (27 December 2026)
+
+- The code is sorted into folders: one file for each screen, the rules shared by the app and the bot in `public/js/shared`, and the bot and the styles in several files. Nothing works differently because of it.
+- The new look, the payments and the rebuilt image reading of 2.1.0 are together in one version. The weekly report of all objectives has the new look too.
+
 ## New look, types and month budgets (27 December 2026)
 
 - New look: white with pastel pink and round shapes. In every list, the colour of the round picture is the objective and the picture is the type. The app is light, unless Dark or Same as phone is chosen in Account.
