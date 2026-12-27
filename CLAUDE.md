@@ -19,12 +19,18 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - **Label:** what a spending is for. It belongs to one wallet, or to none.
 - **Fixed cost:** a label such as rent. It counts in the month and stays out of the weekly goal.
 - **Target:** an amount to save with one label.
+- **Safe to spend:** what is left of the month after unpaid fixed costs, spread over the days left, less today's spending.
+- **Cut:** one habit to pay for less often, for 4 weeks. At most one running for each objective.
+- **Quiet day:** a day the person says they spent nothing. It counts as logged.
 
 ## Rules that must stay true
 
 - Amounts are whole đồng. Days are local calendar days, written `YYYY-MM-DD`.
 - Money set aside never counts as spending, in any total, goal, limit or report.
 - Left to spend = monthly amount − `save` wallets − spending. Weekly goal suggestion = what is left after `save` wallets and fixed costs, × 12 / 52.
+- Safe to spend = (left to spend − unpaid fixed costs + today's everyday spending) / days left, then − today's everyday spending. A fixed cost without an amount is expected to cost what it did last month.
+- A wallet goes too fast when at least half is used and it is 15 points ahead of the days gone, with fixed costs taken out. Alerts fire on that, or when it is over.
+- A "usual month" is the average of up to 3 full months before, over the same days. Months logged only in part are left out.
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
 - Deleting a label or a wallet never deletes spending.
 - Images are read on the device and never uploaded.
@@ -38,6 +44,8 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 |---|---|
 | `public/js/plan.js` | Objectives, wallets, the suggested sets, and the sums. Shared with the bot |
 | `public/js/report.js`, `alerts.js` | Weekly report, limits, evening message. Shared with the bot |
+| `public/js/insight.js` | Safe to spend, forecast, what changed, cuts, days logged. Shared with the bot |
+| `public/js/dashboard.js` | The monthly report screen |
 | `public/js/money.js`, `dates.js`, `labels.js` | Reading amounts, dates, label suggestions by keyword. Shared with the bot |
 | `public/js/state.js` | What the app knows, loading, shared inputs |
 | `public/js/app.js` | Spending, report, supplies, alerts, login, navigation |

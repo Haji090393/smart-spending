@@ -55,7 +55,7 @@ input:is([type=checkbox], [type=radio]):checked::before { content: ""; width: 14
 .between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .section { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 28px; padding-bottom: 8px; border-bottom: 2px solid var(--ink); }
 .section span { color: var(--soft); font-size: .9rem; font-variant-numeric: tabular-nums; }
-.section + *, .section + .list { margin-top: 0; } .section + .halves, .section + .big, .section + .bars, .section + .tips { margin-top: 12px; }
+.section + *, .section + .list { margin-top: 0; } .section + .halves, .section + .big, .section + .bars, .section + .tips, .section + .days, .section + .prompt, .section + p { margin-top: 12px; }
 .section.month { align-items: center; padding: 0; } .month h2 { flex: 1; text-align: center; }
 .list { list-style: none; margin: 0; padding: 0; }
 .list > li { border-bottom: 1px solid var(--line); }
@@ -65,9 +65,12 @@ input:is([type=checkbox], [type=radio]):checked::before { content: ""; width: 14
 li.row small { display: block; }
 .figure { font-weight: 600; flex: none; }
 .figure.over { background: var(--ink); color: var(--page); padding: 1px 8px; width: max-content; }
-.meter { display: block; height: 8px; margin-top: 8px; background: var(--track); }
+.meter { position: relative; display: block; height: 8px; margin-top: 8px; background: var(--track); }
 .meter i { display: block; height: 100%; background: var(--main); }
 .meter.over i { background: var(--ink); }
+.meter s { position: absolute; inset: -4px auto -4px; width: 3px; margin-left: -1px; background: var(--ink); }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; font-size: .82rem; color: var(--soft); }
+.days i { display: block; height: 28px; border: 2px solid var(--ink); } .days .on { background: var(--main); } .days .next { border-color: var(--line); }
 .supplies .ruled > b, .ruled > b { display: block; }
 .ruled > .figure { display: inline-block; font-weight: 500; }
 

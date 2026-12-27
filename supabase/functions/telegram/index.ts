@@ -4,8 +4,9 @@
 //   /telegram/setup    tells Telegram where to send messages; run once
 //   /telegram/status   what Telegram says about its deliveries to this bot
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { boughtSupplies, crossedLimits, eveningMessage, scopes, weekMessage } from '../../../public/js/alerts.js';
-import { addDays, monthStart } from '../../../public/js/dates.js';
+import { boughtSupplies, crossedLimits, eveningMessage, nothingLogged, scopes, weekMessage } from '../../../public/js/alerts.js';
+import { addMonths, monthStart } from '../../../public/js/dates.js';
+import { safeLine } from '../../../public/js/insight.js';
 import { formatMoney, parseQuick } from '../../../public/js/money.js';
 import { limitsOf, placeFor, scopeOf } from '../../../public/js/plan.js';
 import { byLabel, sum } from '../../../public/js/report.js';
@@ -74,12 +75,14 @@ async function planOf(user: string) {
 }
 
 async function everything(user: string, today: string) {
-  const from = [monthStart(today), addDays(today, -14)].sort()[0];
-  const [rows, plan, settings, supplies] = await Promise.all([
+  // Last month shows what the fixed costs are likely to be.
+  const from = addMonths(today, -1);
+  const [rows, plan, settings, supplies, quiet] = await Promise.all([
     spendings(user, from), planOf(user), ask(mine('settings', user).maybeSingle()), ask(mine('supplies', user)),
+    ask(mine('quiet_days', user, 'day').gte('day', from)),
   ]);
   const month = rows.filter((r) => r.spent_on >= monthStart(today) && r.spent_on <= today);
-  return { rows, month, data: plan, settings: settings ?? {}, supplies };
+  return { rows, month, data: plan, settings: settings ?? {}, supplies, quiet: quiet.map((q: { day: string }) => q.day) };
 }
 
 async function link(chat: number, code: string) {
@@ -132,7 +135,7 @@ async function log(chat: number, user: string, messageId: number, text: string) 
 
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
   const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? place(data, label) : `${data.objectives.length > 1 ? `${scope.name} · ` : ''}No label yet`];
-  if (settings.alert_limits !== false) lines.push(...crossedLimits(limitsOf(scope), month, [...month, row]).map((l: string) => `⚠️ ${l}`));
+  if (settings.alert_limits !== false) lines.push(...crossedLimits(limitsOf(scope), month, [...month, row], today).map((l: string) => `⚠️ ${l}`));
   for (const { supply, day } of boughtSupplies(supplies, [row])) {
     await ask(db.from('supplies').update({ last_bought: day }).eq('id', supply.id).eq('user_id', user));
     lines.push(`🧺 ${supply.name} marked as bought.`);
@@ -144,9 +147,17 @@ async function press(query: { id: string; data?: string; message?: { message_id:
   await telegram('answerCallbackQuery', { callback_query_id: query.id });
   const chat = query.message?.chat.id;
   const [action, id, short] = (query.data ?? '').split(':');
-  if (!chat || !/^[0-9a-f-]{36}$/.test(id ?? '')) return;
+  if (!chat) return;
   const user = await owner(chat);
   if (!user) return;
+  if (action === 'quiet' && /^\d{4}-\d\d-\d\d$/.test(id ?? '')) {
+    // The button of an old evening message still means the day it was sent.
+    await ask(db.from('quiet_days').upsert({ user_id: user, day: id }));
+    await telegram('editMessageReplyMarkup', { chat_id: chat, message_id: query.message!.message_id, reply_markup: { inline_keyboard: [] } });
+    await say(chat, '✅ Noted, a day without spending.');
+    return;
+  }
+  if (!/^[0-9a-f-]{36}$/.test(id ?? '')) return;
   const edit = (text: string, buttons: unknown[][] = []) => telegram('editMessageText', { chat_id: chat, message_id: query.message!.message_id, text, reply_markup: { inline_keyboard: buttons } });
 
   if (action === 'undo') {
@@ -204,7 +215,8 @@ async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
       if (!spent.length && !aside.length) return [];
       return [[`Today${list.length > 1 ? `, ${s.name}` : ''}: ${formatMoney(sum(spent))}`, ...byLabel(spent).map(({ id, amount }) => `• ${name(id)}: ${formatMoney(amount)}`), ...(aside.length ? [`Set aside: ${formatMoney(sum(aside))}`] : [])].join('\n')];
     });
-    return say(chat, parts.join('\n\n') || 'Nothing logged today.');
+    const safe = list.map((s) => ({ s, line: safeLine(s, all.rows, today) })).filter((x) => x.line).map((x) => (list.length > 1 ? `${x.s.name}: ${x.line}` : x.line));
+    return say(chat, [parts.join('\n\n') || 'Nothing logged today.', safe.join('\n')].filter(Boolean).join('\n\n'));
   }
   if (!text || text.startsWith('/')) return say(chat, HELP);
   return log(chat, user, message.message_id, text);
@@ -219,7 +231,7 @@ async function evening() {
       const all = await everything(user_id, today);
       const text = eveningMessage({ ...all, today, loggedToday: (r: { created_at: string }) => vietnamDay(new Date(r.created_at)) === today });
       if (text) {
-        const result = await say(chat_id, text);
+        const result = await say(chat_id, text, nothingLogged({ ...all, today }) ? [[{ text: 'I spent nothing today', callback_data: `quiet:${today}` }]] : undefined);
         // The person blocked the bot: stop writing to them.
         if (result.error_code === 403) { await ask(db.from('telegram_accounts').delete().eq('user_id', user_id)); continue; }
         if (!result.ok) continue;

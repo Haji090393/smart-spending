@@ -5,11 +5,13 @@ import { learnedLabel, suggestLabel } from '../public/js/labels.js';
 import { TEMPLATES, limitsOf, monthOf, placeFor, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
 import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
+import { changes, cutProgress, forecast, ideas, logged, safeLine, safeToSpend, whyText } from '../public/js/insight.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
 import { addMonths, weekStart } from '../public/js/dates.js';
 
 const lines = (text, confidence = 95) => text.trim().split('\n').map((t) => ({ text: t, confidence }));
 const TODAY = '2026-12-26';
+const DAY5 = '2026-12-05';
 const limit = (id, name, amount, rest) => ({ name, limit: amount, ids: new Set([id]), fixed: new Set(), ...rest });
 
 // One main objective with a spending and a savings wallet, and a second one.
@@ -34,9 +36,11 @@ test('money set aside is not spending, and each objective has its own rows', () 
 test('wallet limits warn, savings and paid rent do not', () => {
   const limits = limitsOf(scopeOf({ ...PLAN, labels: PLAN.labels.map((l) => (['rent', 'fund'].includes(l.id) ? { ...l, monthly_limit: 5000000 } : l)) }, 'P'));
   const rent = spend('rent', 5000000);
-  assert.deepEqual(crossedLimits(limits, [], [rent, spend('fund', 9000000)]), []);
-  assert.deepEqual(crossedLimits(limits, [rent], [rent, spend('food', 3000000)]), ['Essentials wallet is at 80% of its limit.']);
-  assert.deepEqual(crossedLimits(limits, [], [spend('rent', 5100000)]), ['rent is 100.000đ over its limit.']);
+  assert.deepEqual(crossedLimits(limits, [], [rent, spend('fund', 9000000)], DAY5), []);
+  assert.deepEqual(crossedLimits(limits, [rent], [rent, spend('food', 3000000)], DAY5), ['Essentials wallet is going fast: 80% used, 26 days to go.']);
+  // Late in the month, the same spending is on course.
+  assert.deepEqual(crossedLimits(limits, [rent], [rent, spend('food', 4000000)], TODAY), []);
+  assert.deepEqual(crossedLimits(limits, [], [spend('rent', 5100000)], DAY5), ['rent is 100.000đ over its limit.']);
 });
 
 test('the suggested split, weekly goal and target dates add up', () => {
@@ -85,7 +89,7 @@ test('spending goes to the right objective and label, and corrections are rememb
 test('the Telegram week keeps objectives, fixed costs and savings apart', () => {
   const rows = [spend('rent', 5000000), spend('food', 500000), spend('fund', 2000000), spend('ads', 300000)];
   const text = weekMessage({ rows, monthRows: rows, data: PLAN, today: '2026-12-27' });
-  assert.match(text, /This week, Personal: 500\.000đ\n1\.500\.000đ left of your 2\.000\.000đ goal\.\nFixed costs, not in the goal: 5\.000\.000đ\nSet aside: 2\.000\.000đ/);
+  assert.match(text, /This week, Personal: 500\.000đ\n1\.500\.000đ left of your 2\.000\.000đ goal\.\nFixed costs, not in the goal: 5\.000\.000đ\nSafe to spend today: 2\.100\.000đ\nSet aside: 2\.000\.000đ/);
   assert.match(text, /This week, Business: 300\.000đ/);
   assert.doesNotMatch(weekMessage({ rows: rows.slice(0, 3), monthRows: [], data: PLAN, today: '2026-12-27' }), /Business/);
 });
@@ -217,9 +221,9 @@ test('several readings: the complete one wins, and disagreement is flagged', () 
 test('limit and supply alerts fire once, when something changes', () => {
   const labels = [limit('f', 'Food', 100000)];
   const rows = (...amounts) => amounts.map((amount) => ({ amount, label_id: 'f' }));
-  assert.deepEqual(crossedLimits(labels, rows(50000), rows(50000, 30000)), ['Food is at 80% of its limit.']);
-  assert.deepEqual(crossedLimits(labels, rows(80000), rows(80000, 5000)), []);
-  assert.deepEqual(crossedLimits(labels, rows(80000), rows(80000, 30000)), ['Food is 10.000đ over its limit.']);
+  assert.deepEqual(crossedLimits(labels, rows(40000), rows(40000, 30000), DAY5), ['Food is going fast: 70% used, 26 days to go.']);
+  assert.deepEqual(crossedLimits(labels, rows(80000), rows(80000, 5000), DAY5), []);
+  assert.deepEqual(crossedLimits(labels, rows(80000), rows(80000, 30000), DAY5), ['Food is 10.000đ over its limit.']);
   const supplies = [{ name: 'Gạo', last_bought: '2026-12-01' }];
   const row = (note) => [{ shop: '', note, spent_on: TODAY }];
   assert.equal(boughtSupplies(supplies, row('gạo ST25'))[0].day, TODAY);
@@ -228,10 +232,69 @@ test('limit and supply alerts fire once, when something changes', () => {
 
 test('the evening message follows the settings and stays quiet otherwise', () => {
   const settings = { alert_evening: true, alert_limits: true, alert_supplies: true, alert_weekly: true };
-  const row = { amount: 90000, label_id: 'f', spent_on: TODAY, shop: '', note: 'rice', added: true };
-  const all = { rows: [row], loggedToday: (r) => r.added, data: { objectives: [{ id: 'P', kind: 'personal', position: 0, monthly_amount: null, weekly_goal: 100000 }], wallets: [], labels: [{ id: 'f', name: 'Food', monthly_limit: 100000, position: 0, wallet_id: null }] }, settings, supplies: [{ name: 'Soap', every_days: 10, last_bought: '2026-12-16' }], today: TODAY };
-  assert.equal(eveningMessage(all), '⚠️ Food is at 90% of its limit.\n\n🧺 Time to restock:\n• Soap (due today)');
+  const row = { amount: 110000, label_id: 'f', spent_on: TODAY, shop: '', note: 'rice', added: true };
+  const all = { rows: [row], loggedToday: (r) => r.added, data: { objectives: [{ id: 'P', kind: 'personal', position: 0, monthly_amount: null, weekly_goal: 120000 }], wallets: [], labels: [{ id: 'f', name: 'Food', monthly_limit: 100000, position: 0, wallet_id: null }] }, settings, supplies: [{ name: 'Soap', every_days: 10, last_bought: '2026-12-16' }], today: TODAY };
+  assert.equal(eveningMessage(all), '⚠️ Food is 10.000đ over its limit.\n\n🧺 Time to restock:\n• Soap (due today)');
   assert.match(eveningMessage({ ...all, rows: [], supplies: [] }), /^📝 Nothing logged today/);
+  assert.equal(eveningMessage({ ...all, rows: [], supplies: [], quiet: [TODAY] }), '');
   assert.equal(eveningMessage({ ...all, settings: {} }), '');
-  assert.match(eveningMessage({ ...all, today: '2026-12-27', supplies: [] }), /📊 This week: 90\.000đ\n10\.000đ left of your 100\.000đ goal/);
+  assert.match(eveningMessage({ ...all, today: '2026-12-27', supplies: [] }), /📊 This week: 110\.000đ\n10\.000đ left of your 120\.000đ goal/);
+});
+
+// 16tr to spend after savings, with rent as the only fixed cost.
+const daily = (label_id, amount, month, from, to, rest) => Array.from({ length: to - from + 1 }, (_, i) => spend(label_id, amount, `${month}-${String(from + i).padStart(2, '0')}`, rest));
+
+test('safe to spend holds back unpaid fixed costs and follows today', () => {
+  const s = scopeOf(PLAN, 'P');
+  const last = [spend('rent', 6000000, '2026-11-02')];
+  // Rent has no amount, so last month's 6tr is held back: 10tr over 31 days.
+  const start = safeToSpend(s, last, '2026-12-01');
+  assert.deepEqual([start.held, start.heldFor, start.perDay, start.today], [6000000, ['rent'], 322000, 322000]);
+  // Paying it changes nothing, and today's spending comes off today.
+  const paid = safeToSpend(s, [...last, spend('rent', 6000000, '2026-12-01'), spend('food', 100000, '2026-12-01')], '2026-12-01');
+  assert.deepEqual([paid.held, paid.perDay, paid.today], [0, 322000, 222000]);
+  assert.deepEqual(safeToSpend(s, [], '2026-12-01').unknown, ['rent']);
+  const over = [...last, spend('food', 11000000, '2026-12-01')];
+  assert.equal(safeLine(s, over, '2026-12-02'), 'This month is 1.000.000đ over its plan, counting fixed costs still to pay.');
+  assert.equal(safeToSpend(scopeOf(PLAN, 'B'), [], TODAY), null);
+  // The weekly goal doesn't promise more than the month can pay for.
+  const rows = [spend('rent', 6000000, '2026-12-01'), ...daily('food', 500000, '2026-12', 1, 13)];
+  const r = weeklyReport({ rows, monthRows: rows, labels: PLAN.labels, fixed: s.fixed, goal: 2300000, week: '2026-12-14', today: '2026-12-14', safe: safeToSpend(s, rows, '2026-12-14') });
+  assert.equal(r.tips[0], 'Your weekly goal has 2.300.000đ left, but the month only allows about 194.000đ a day.');
+});
+
+test('the forecast counts fixed costs and large purchases once', () => {
+  const s = scopeOf(PLAN, 'P');
+  const rows = [spend('rent', 6000000, '2026-11-02'), ...daily('food', 200000, '2026-12', 1, 10), spend('food', 2000000, '2026-12-05')];
+  assert.equal(forecast(s, rows, '2026-12-06'), null);
+  // 4tr spent, 6tr of rent to come, and 200k a day for 21 days.
+  assert.deepEqual(forecast(s, rows, '2026-12-10'), { total: 14200000, planned: 16000000, left: 1800000 });
+});
+
+test('changes compare the same days of full months, and say why', () => {
+  const s = scopeOf(PLAN, 'P');
+  const rows = [...daily('food', 50000, '2026-11', 1, 30), ...daily('food', 50000, '2026-12', 1, 10), ...daily('food', 50000, '2026-12', 1, 10)];
+  const { months, list } = changes(s, rows, '2026-12-01', '2026-12-10');
+  assert.deepEqual([months, list.length, list[0].change, whyText(list[0])], [1, 1, 500000, 'More often: 20 times, usually 10']);
+  const dear = changes(s, [...daily('food', 50000, '2026-11', 1, 30), ...daily('food', 80000, '2026-12', 1, 10)], '2026-12-01', '2026-12-10').list[0];
+  assert.equal(whyText(dear), 'More each time: 80.000đ, usually 50.000đ');
+  // A month that was only logged from the 20th says nothing about usual.
+  assert.equal(changes(s, daily('food', 50000, '2026-11', 20, 30), '2026-12-01', '2026-12-10'), null);
+});
+
+test('one habit to cut, and how it goes', () => {
+  const s = scopeOf(PLAN, 'P');
+  const rows = daily('food', 50000, '2026-11', 1, 28, { note: 'Cà phê' });
+  const [idea] = ideas(s, rows, '2026-11-28');
+  assert.deepEqual([idea.name, idea.key, idea.weekly_before, idea.weekly_times, idea.saves], ['Cà phê', 'ca phe', 7, 5, 430000]);
+  assert.deepEqual(ideas(s, rows.slice(0, 5), '2026-11-05'), []); // too early to tell
+  const cut = { ...idea, started_on: '2026-12-01' };
+  const after = daily('food', 50000, '2026-12', 1, 10, { note: 'ca phe' });
+  assert.deepEqual(cutProgress(cut, s, after, '2026-12-14'), { days: 14, done: false, week: 3, times: 10, allowed: 20, saved: 200000 });
+  assert.equal(cutProgress(cut, s, after, '2026-12-29').done, true);
+});
+
+test('days logged count quiet days and leave out the future', () => {
+  const r = logged([spend('food', 1, '2026-12-21')], ['2026-12-22', '2026-12-25'], '2026-12-21', '2026-12-27', '2026-12-24');
+  assert.deepEqual([r.done, r.of], [2, 4]);
 });

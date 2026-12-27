@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0 (27 December 2026)
+
+- The report opens on the month: safe to spend today, a forecast for month end, wallets against an even pace, what changed from a usual month and why, one habit to cut for 4 weeks, and the days logged. Past months work as a review.
+- Unpaid fixed costs are held back. The weekly report no longer promises more than the month can pay for.
+- Limit alerts follow the day of the month: a wallet that goes too fast warns early, and one that is on course late in the month stays quiet.
+- "I spent nothing today", in the report and in the evening Telegram message.
+- Telegram's /today and /week show what is safe to spend.
+- Needs migration `0006_dashboard`, before the bot and the site.
+
 ## Telegram labelling (26 December 2026)
 
 - A message can name its objective anywhere: `2tr lunch for business` goes to Business.

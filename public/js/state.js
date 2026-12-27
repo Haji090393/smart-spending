@@ -12,6 +12,7 @@ export const reset = (user = null) => Object.assign(state, {
   objectives: [], wallets: [], labels: [], settings: {}, favourites: [], supplies: [], choices: [], totals: [],
   month: monthStart(today()), rows: [], thisMonth: [], thisWeek: [], filter: null,
   week: weekStart(today()), weekRows: [], pickedDay: null,
+  report: 'month', reviewMonth: monthStart(today()), review: [], recent: [], cuts: [], quiet: [], idea: 0,
 });
 reset();
 
@@ -28,9 +29,10 @@ export const totalSaved = (label) => label.target_start + (state.totals.find((t)
 // ---------- Loading ----------
 
 export async function loadLists() {
-  [state.objectives, state.wallets, state.labels, state.favourites, state.supplies, state.choices, state.totals] = await Promise.all([
+  [state.objectives, state.wallets, state.labels, state.favourites, state.supplies, state.choices, state.totals, state.cuts, state.quiet] = await Promise.all([
     db.list('objectives', 'position'), db.list('wallets', 'position'), db.list('labels', 'position'),
     db.list('favourites', 'created_at'), db.list('supplies', 'name'), db.recentChoices(), db.targetTotals(),
+    db.list('cuts', 'created_at'), db.list('quiet_days', 'day').then((rows) => rows.map((r) => r.day)),
   ]);
   if (!state.objectives.some((o) => o.id === state.objective)) state.objective = remembered() ?? state.objectives[0]?.id ?? null;
 }
@@ -38,15 +40,17 @@ export async function loadLists() {
 export async function loadSpending() {
   const now = monthStart(today());
   const week = weekStart(today());
-  const month = (from) => db.spendingsBetween(from, addDays(addMonths(from, 1), -1));
-  const [rows, thisMonth, weekRows, thisWeek, totals] = await Promise.all([
-    month(state.month),
-    state.month === now ? null : month(now),
-    db.spendingsBetween(addDays(state.week, -7), addDays(state.week, 6)),
-    state.week === week ? null : db.spendingsBetween(week, addDays(week, 6)),
-    db.targetTotals(),
+  // This month and the 3 before it answer most screens. Older days are asked for.
+  const since = addMonths(now, -3);
+  const recent = db.spendingsBetween(since, addDays(addMonths(now, 1), -1));
+  const range = async (from, to) => (from >= since ? (await recent).filter((r) => r.spent_on >= from && r.spent_on <= to) : db.spendingsBetween(from, to));
+  const month = (from, before = 0) => range(addMonths(from, -before), addDays(addMonths(from, 1), -1));
+  const [rows, thisMonth, weekRows, thisWeek, review, totals] = await Promise.all([
+    month(state.month), month(now),
+    range(addDays(state.week, -7), addDays(state.week, 6)), range(week, addDays(week, 6)),
+    month(state.reviewMonth, 3), db.targetTotals(),
   ]);
-  Object.assign(state, { rows, thisMonth: thisMonth ?? rows, weekRows, totals, thisWeek: thisWeek ?? weekRows.filter((r) => r.spent_on >= week) });
+  Object.assign(state, { rows, thisMonth, weekRows, thisWeek, review, totals, recent: await recent });
 }
 
 export async function refresh() {

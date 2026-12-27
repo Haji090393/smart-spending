@@ -7,11 +7,11 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 - **Spending:** type `45k lunch`, tap a favourite, or scan a receipt or payment screenshot and confirm.
 - **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 wallets for each objective.
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
-- **Report:** each week against the goal, with tips from fixed rules, and each wallet against its plan.
+- **Report:** each month shows what is safe to spend today, a forecast, each wallet against an even pace, what changed from your usual month, one habit to cut for 4 weeks, and the days you logged. Each week shows the goal, with tips from fixed rules.
 - **Supplies:** household items and when to restock them.
 - **Telegram:** log spending by message, name `business` or `family` anywhere in it to log there, and get an evening message with reminders, limits, supplies and the Sunday report.
 
-Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal. These rules and the suggested wallets are in `public/js/plan.js`.
+Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal, and are held back from what is safe to spend until they are paid. These rules and the suggested wallets are in `public/js/plan.js`.
 
 Images are read on the device with [Tesseract.js](https://github.com/naptha/tesseract.js) and are never uploaded. Supabase handles login and data, and row level security keeps each person's data private.
 

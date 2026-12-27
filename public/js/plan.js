@@ -1,9 +1,9 @@
 // Objectives, wallets and labels: the suggested set, and the sums over it.
 // Shared by the app and the Telegram bot.
-import { addMonths } from './dates.js';
+import { addMonths, daysInMonth } from './dates.js';
 import { learnedLabel, suggestLabel } from './labels.js';
 import { plain } from './money.js';
-import { limitState, sum } from './report.js';
+import { sum } from './report.js';
 
 export const KINDS = {
   personal: { name: 'Personal', hint: 'Your own income and spending' },
@@ -98,17 +98,29 @@ export function monthOf(scope, rows) {
 export function limitsOf(scope) {
   return [
     ...scope.wallets.filter((w) => w.kind === 'spend' && w.monthly_amount !== null)
-      .map((w) => ({ name: `${w.name} wallet`, limit: w.monthly_amount, ids: new Set(scope.labelsIn(w).map((l) => l.id)), fixed: scope.fixed })),
+      .map((w) => ({ id: w.id, name: `${w.name} wallet`, limit: w.monthly_amount, ids: new Set(scope.labelsIn(w).map((l) => l.id)), fixed: scope.fixed,
+        planned: new Map(scope.labelsIn(w).filter((l) => l.fixed).map((l) => [l.id, l.monthly_limit ?? 0])) })),
     ...scope.labels.filter((l) => l.monthly_limit !== null && l.monthly_limit !== undefined && scope.wallets.find((w) => w.id === l.wallet_id)?.kind !== 'save')
       .map((l) => ({ name: l.name, limit: l.monthly_limit, ids: new Set([l.id]), fixed: scope.fixed, paid: l.fixed })),
   ];
 }
 export const spentOf = (limit, rows) => sum(rows.filter((r) => limit.ids.has(r.label_id)));
-// A fixed cost is expected to reach its limit, so only going over counts.
-export const stateOf = (limit, spent) => {
-  const state = limitState(spent, limit.limit);
-  return limit.paid && state === 'near' ? 'ok' : state;
-};
+
+// How a limit is doing for the day of the month: 'over', 'fast' when at least
+// half is used and it runs 15 points ahead of the days gone, or 'ok'. Fixed
+// costs are taken out first, because rent on day 1 is not a fast start. mark
+// is the part of the limit that would be used by today at an even pace.
+export function paceOf(limit, rows, today) {
+  const spent = spentOf(limit, rows);
+  if (limit.limit === null || limit.limit === undefined) return { spent, state: 'none', mark: null };
+  const ofFixed = [...limit.ids].filter((id) => limit.fixed.has(id)).map((id) => ({ paid: sum(rows.filter((r) => r.label_id === id)), planned: limit.planned?.get(id) ?? 0 }));
+  const paid = ofFixed.reduce((s, f) => s + f.paid, 0);
+  const free = Math.max(0, limit.limit - ofFixed.reduce((s, f) => s + Math.max(f.paid, f.planned), 0));
+  const used = spent - paid;
+  const gone = Number(today.slice(8)) / daysInMonth(today);
+  const fast = !limit.paid && used > 0 && used >= free / 2 && used > free * (gone + 0.15);
+  return { spent, state: spent > limit.limit ? 'over' : fast ? 'fast' : 'ok', mark: limit.paid || !limit.limit ? null : Math.min(1, (paid + free * gone) / limit.limit) };
+}
 
 // A week's share of what is left after setting aside and fixed costs.
 export function weeklyGoal(amount, setAside, fixed) {

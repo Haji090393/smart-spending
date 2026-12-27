@@ -1,8 +1,10 @@
 import { boughtSupplies, crossedLimits, scopes } from './alerts.js';
-import { budgetView, walletReport } from './budget.js';
+import { budgetView } from './budget.js';
 import { TELEGRAM_BOT } from './config.js';
 import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
+import { monthView } from './dashboard.js';
+import { safeToSpend } from './insight.js';
 import { formatMoney, parseAmount, parseQuick } from './money.js';
 import { limitsOf, monthOf, takeObjective } from './plan.js';
 import { bestReading } from './receipt.js';
@@ -47,7 +49,7 @@ async function saveSpending(rows, { undo = false } = {}) {
   for (const { supply, day } of bought) Object.assign(supply, await db.update('supplies', supply.id, { last_bought: day }));
   await refresh();
   const aside = saved.every((r) => walletOf(r.label_id)?.kind === 'save');
-  const messages = [`${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}.`, ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth))];
+  const messages = [`${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}.`, ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth, today()))];
   if (bought.length) messages.push(`Marked as bought: ${bought.map((b) => b.supply.name).join(', ')}.`);
   toast(messages.join(' '), undo && !bought.length && {
     name: 'Undo',
@@ -79,6 +81,7 @@ function spendingView() {
   const isNow = month === monthStart(today());
   const name = formatDay(month, { month: 'long' });
   const m = monthOf(s, state.rows);
+  const safe = isNow ? safeToSpend(s, state.recent, today()) : null;
   const goal = s.objective.weekly_goal;
   const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
   const wallet = (r) => s.wallet(r)?.id ?? 'none';
@@ -111,7 +114,9 @@ function spendingView() {
       h('h2', {}, formatDay(month, { month: 'long', year: 'numeric' })),
       h('button', { type: 'button', class: 'icon', 'aria-label': 'Next month', disabled: isNow, onclick: () => moveMonth(1) }, icon('arrow'))),
     h('div', { class: 'halves' },
-      isNow && goal !== null && figure(week > goal ? 'Over this week' : 'Left this week', formatMoney(Math.abs(goal - week)), week > goal ? 'over' : ''),
+      safe?.left < 0 && figure('Over the plan', formatMoney(-safe.left), 'over'),
+      safe?.left >= 0 && figure(safe.today < 0 ? 'Over for today' : 'Safe to spend today', formatMoney(Math.abs(safe.today)), safe.today < 0 ? 'over' : ''),
+      isNow && !safe && goal !== null && figure(week > goal ? 'Over this week' : 'Left this week', formatMoney(Math.abs(goal - week)), week > goal ? 'over' : ''),
       isNow && m.left !== null && figure(m.left < 0 ? `Over in ${name}` : `Left in ${name}`, formatMoney(Math.abs(m.left)), m.left < 0 ? 'over' : ''),
       (!isNow || goal === null || m.left === null) && figure(`Spent in ${name}`, formatMoney(m.spent)),
       !isNow && m.saved > 0 && figure('Set aside', formatMoney(m.saved))),
@@ -286,8 +291,17 @@ function reviewSheet(title, file, result, next) {
 // ---------- Weekly report ----------
 
 function reportView() {
+  const pick = (id, name) => h('button', { type: 'button', 'aria-pressed': String(state.report === id), onclick: () => { state.report = id; render(); } }, name);
+  return [
+    state.objectives.length > 1 && objectiveTabs(),
+    h('div', { class: 'between' }, h('h1', {}, 'Report'), h('div', { class: 'chips', role: 'group', 'aria-label': 'Period' }, pick('month', 'Month'), pick('week', 'Week'))),
+    ...(state.report === 'week' ? weekView() : monthView()),
+  ];
+}
+
+function weekView() {
   const s = scope();
-  const r = weeklyReport({ rows: s.spent(state.weekRows), monthRows: s.spent(state.thisMonth), labels: state.labels, limits: limitsOf(s), fixed: s.fixed, goal: s.objective.weekly_goal, week: state.week, today: today() });
+  const r = weeklyReport({ rows: s.spent(state.weekRows), monthRows: s.spent(state.thisMonth), labels: state.labels, limits: limitsOf(s), fixed: s.fixed, goal: s.objective.weekly_goal, week: state.week, today: today(), safe: safeToSpend(s, state.recent, today()), quiet: state.quiet });
   const highest = Math.max(...r.days.map((d) => d.amount), 1);
   const picked = r.days.find((d) => d.day === state.pickedDay);
   const change = r.total - r.before;
@@ -295,8 +309,6 @@ function reportView() {
   const move = (n) => busy(null, async () => { state.week = addDays(state.week, n); state.pickedDay = null; await refresh(); });
   const over = limitState(r.total, r.goal) === 'over' ? 'over' : '';
   return [
-    state.objectives.length > 1 && objectiveTabs(),
-    h('h1', {}, 'Weekly report'),
     h('div', { class: 'section month' },
       h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous week', onclick: () => move(-7) }, icon('back')),
       h('h2', {}, `${formatDay(r.start, { day: 'numeric', month: 'short' })} – ${formatDay(r.end, { day: 'numeric', month: 'short' })}`),
@@ -320,7 +332,6 @@ function reportView() {
       h('p', { class: 'soft', 'aria-live': 'polite' }, picked ? `${formatDay(picked.day)}: ${formatMoney(picked.amount)}` : 'Tap a day to see its amount.')],
     r.count > 0 && [section('By label'), h('ul', { class: 'list' },
       r.top.map(({ id, amount }) => ruled({ name: labelName(id), right: formatMoney(amount), sub: `${Math.round((amount / r.total) * 100)}% of the week`, bar: [amount, r.top[0].amount] })))],
-    walletReport(s),
   ];
 }
 
@@ -359,7 +370,7 @@ function supplySheet(supply) {
 
 const ALERTS = [
   ['alert_evening', 'Evening reminder when nothing is logged'],
-  ['alert_limits', 'A wallet or label reaches 80% or passes its limit'],
+  ['alert_limits', 'A wallet or label goes too fast or passes its limit'],
   ['alert_supplies', 'Supplies are due'],
   ['alert_weekly', 'Weekly report on Sunday'],
 ];
@@ -508,7 +519,7 @@ document.addEventListener('visibilitychange', () => {
   }
   if (state.setup) return; // would clear what is being typed
   // Spending may have been added in Telegram meanwhile.
-  if (shownOn !== today()) Object.assign(state, { month: monthStart(today()), week: weekStart(today()) });
+  if (shownOn !== today()) Object.assign(state, { month: monthStart(today()), reviewMonth: monthStart(today()), week: weekStart(today()) });
   shownOn = today();
   busy(null, async () => { await loadLists(); await refresh(); });
 });

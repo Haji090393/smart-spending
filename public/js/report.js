@@ -18,8 +18,9 @@ export const limitState = (spent, limit) => {
 // rows must cover the week shown and the week before it; monthRows is the
 // current month so far. Neither includes money set aside. Labels in fixed,
 // such as rent, are left out of the total and the goal. limits come from
-// limitsOf in plan.js.
-export function weeklyReport({ rows, monthRows, labels, limits = [], fixed = new Set(), goal = null, week, today }) {
+// limitsOf in plan.js, safe from safeToSpend in insight.js, and quiet holds
+// the days marked as having no spending.
+export function weeklyReport({ rows, monthRows, labels, limits = [], fixed = new Set(), goal = null, week, today, safe = null, quiet = [] }) {
   const start = weekStart(week);
   const end = addDays(start, 6);
   const running = today >= start && today <= end;
@@ -34,7 +35,7 @@ export function weeklyReport({ rows, monthRows, labels, limits = [], fixed = new
   const before = sum(previous);
   const days = Array.from({ length: 7 }, (_, i) => {
     const day = addDays(start, i);
-    return { day, amount: sum(current.filter((r) => r.spent_on === day)), logged: logged.some((r) => r.spent_on === day) };
+    return { day, amount: sum(current.filter((r) => r.spent_on === day)), logged: quiet.includes(day) || logged.some((r) => r.spent_on === day) };
   });
   const labelName = (id) => labels.find((l) => l.id === id)?.name ?? 'No label';
   const top = byLabel(current);
@@ -44,6 +45,7 @@ export function weeklyReport({ rows, monthRows, labels, limits = [], fixed = new
     const left = goal - total;
     const daysLeft = running ? daysBetween(today, end) : 0;
     if (left < 0) tips.push(`You are ${formatMoney(-left)} over your weekly goal. ${labelName(top[0].id)} is the largest part, at ${formatMoney(top[0].amount)}.`);
+    else if (running && daysLeft > 0 && safe && safe.perDay < left / daysLeft) tips.push(`Your weekly goal has ${formatMoney(left)} left, but the month ${safe.perDay ? `only allows about ${formatMoney(safe.perDay)} a day` : 'has nothing left to spend'}.`);
     else if (running && daysLeft > 0) tips.push(`You have ${formatMoney(left)} left for this week. That is about ${formatMoney(Math.floor(left / daysLeft / 1000) * 1000)} a day for the next ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}.`);
     else if (!running && current.length) tips.push(`You stayed ${formatMoney(left)} under your weekly goal. You could move that into savings.`);
   }

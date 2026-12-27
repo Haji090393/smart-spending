@@ -2,7 +2,8 @@
 import * as db from './db.js';
 import { addMonths, daysBetween, formatDay, monthStart, today } from './dates.js';
 import { formatMoney } from './money.js';
-import { KINDS, inWallet, monthOf, spentOf, stateOf, targetPlan } from './plan.js';
+import { safeToSpend } from './insight.js';
+import { KINDS, inWallet, limitsOf, monthOf, paceOf, spentOf, targetPlan } from './plan.js';
 import { limitState, sum } from './report.js';
 import { beginSetup } from './setup.js';
 import { amountInput, app, confirmDelete, loadLists, needAmount, objectiveTabs, optionalAmount, refresh, scope, state, totalSaved } from './state.js';
@@ -18,6 +19,7 @@ export function budgetView(addToLabel) {
   const { objective } = s;
   const m = monthOf(s, state.thisMonth);
   const days = daysBetween(today(), addMonths(today(), 1)) - 1;
+  const held = safeToSpend(s, state.recent, today())?.held;
   const spend = s.wallets.filter((w) => w.kind === 'spend');
   const save = s.wallets.filter((w) => w.kind === 'save');
   const unset = !s.wallets.some((w) => w.monthly_amount !== null);
@@ -26,6 +28,7 @@ export function budgetView(addToLabel) {
     h('p', { class: 'lead' }, m.left === null ? `Spent in ${monthName()}` : m.left < 0 ? `Over budget in ${monthName()}` : `Left to spend in ${monthName()}`),
     big(formatMoney(m.left === null ? m.spent : Math.abs(m.left)), 'h1'),
     m.planned !== null && h('p', { class: 'soft' }, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}. ${days === 0 ? 'Last day.' : `${days} ${days === 1 ? 'day' : 'days'} to go.`}`),
+    held > 0 && m.left > 0 && h('p', { class: 'soft' }, `${formatMoney(held)} of it is for fixed costs you haven’t paid yet.`),
     h('p', {}, 'Weekly goal: ', h('b', { class: 'number' }, objective.weekly_goal === null ? 'not set' : formatMoney(objective.weekly_goal))),
     m.unassigned < 0 && h('p', { class: 'notice' }, `Your wallets add up to ${formatMoney(-m.unassigned)} more than your monthly amount.`),
     m.unassigned > 0 && !unset && h('p', { class: 'soft' }, `${formatMoney(m.unassigned)} is not in a wallet yet.`),
@@ -43,8 +46,8 @@ export function budgetView(addToLabel) {
 
 const monthName = (day = monthStart(today())) => formatDay(day, { month: 'long' });
 
-function walletRow(s, w) {
-  const used = sum(inWallet(s, w, state.thisMonth));
+function walletRow(s, w, rows = state.thisMonth, now = true) {
+  const used = sum(inWallet(s, w, rows));
   const amount = w.monthly_amount;
   const base = { name: w.name, onclick: () => openWallet(w.id) };
   if (w.kind === 'save') {
@@ -52,17 +55,18 @@ function walletRow(s, w) {
     return ruled({ ...base, right, sub: amount === null ? 'No amount set' : `${plainMoney(used)} of ${plainMoney(amount)}`, bar: amount !== null && [used, amount] });
   }
   const over = limitState(used, amount) === 'over';
+  const pace = amount !== null && now ? paceOf(limitsOf(s).find((l) => l.id === w.id), rows, today()) : null;
   return ruled({
     ...base, state: over ? 'over' : '',
     right: amount === null ? formatMoney(used) : over ? `Over by ${formatMoney(used - amount)}` : formatMoney(amount - used),
-    sub: amount === null ? 'Spent, no amount set' : `${plainMoney(used)} of ${plainMoney(amount)}`, bar: amount !== null && [used, amount],
+    sub: amount === null ? 'Spent, no amount set' : `${plainMoney(used)} of ${plainMoney(amount)}${pace?.state === 'fast' ? ', going too fast' : ''}`, bar: amount !== null && [used, amount, over ? null : pace?.mark],
   });
 }
 
 function labelRow(s, l) {
   const limit = { limit: l.monthly_limit, ids: new Set([l.id]), paid: l.fixed };
   const used = spentOf(limit, state.thisMonth);
-  const over = stateOf(limit, used) === 'over';
+  const over = limitState(used, l.monthly_limit) === 'over';
   const saving = state.wallets.find((w) => w.id === l.wallet_id)?.kind === 'save';
   const note = l.fixed ? 'Fixed cost, outside the weekly goal' : '';
   if (l.monthly_limit === null) return ruled({ name: l.name, sub: note || (saving ? 'Set aside this month' : 'Spent, no limit'), right: formatMoney(used), onclick: () => labelSheet(l) });
@@ -198,7 +202,9 @@ function labelSheet(label, walletId) {
 }
 
 // Planned against actual for each wallet, for the report.
-export function walletReport(s) {
-  const rows = [...s.wallets.map((w) => walletRow(s, w))];
-  return rows.length > 0 && [section(`Wallets in ${monthName()}`, 'Left'), h('ul', { class: 'list' }, rows)];
+export function walletReport(s, rows, month) {
+  const now = month === monthStart(today());
+  const marked = now && s.wallets.some((w) => w.kind === 'spend' && w.monthly_amount !== null);
+  return s.wallets.length > 0 && [section(`Wallets in ${monthName(month)}`, 'Left'), h('ul', { class: 'list' }, s.wallets.map((w) => walletRow(s, w, rows, now))),
+    marked && h('p', { class: 'soft' }, 'The line on each bar is where an even pace would be today.')];
 }

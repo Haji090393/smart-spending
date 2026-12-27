@@ -59,10 +59,13 @@ export function sheet(title, ...children) {
 }
 export const closeSheet = () => document.querySelector('#sheet').close();
 
-export function meter(value, max, state, name) {
+// mark is the part, from 0 to 1, that an even pace would have reached today.
+export function meter(value, max, state, name, mark = null) {
   const fill = h('i');
   fill.style.width = `${max ? Math.min(100, (value / max) * 100) : value ? 100 : 0}%`;
-  return h('span', { class: `meter ${state}`, role: 'img', 'aria-label': name }, fill);
+  const line = mark !== null && h('s');
+  if (line) line.style.left = `${mark * 100}%`;
+  return h('span', { class: `meter ${state}`, role: 'img', 'aria-label': name }, fill, line);
 }
 
 const ICONS = {
@@ -85,7 +88,7 @@ export function ruled({ name, sub, right, state = '', bar, onclick }) {
   const inside = [
     h('span', { class: 'between' }, h('b', {}, name), h('span', { class: `number figure ${state}` }, right)),
     sub && h('small', {}, sub),
-    bar && meter(bar[0], bar[1], state, `${name}: ${sub || right}`),
+    bar && meter(bar[0], bar[1], state, `${name}: ${sub || right}`, bar[2]),
   ];
   return h('li', {}, onclick ? h('button', { type: 'button', class: 'ruled', onclick }, inside) : h('div', { class: 'ruled' }, inside));
 }
