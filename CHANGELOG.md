@@ -1,5 +1,13 @@
 # Changelog
 
+## Money in and out (27 December 2026)
+
+- A new Money page lists every movement read from phone notifications, money in and out, next to the spending logged by hand. Each line says whether it is counted as spending, and To check gathers the ones that don't match.
+- The bank's balance is compared between notifications. When money moved without a notification, the bot warns in Telegram and can save it as spending. The first notification only sets the starting balance.
+- `/money` in Telegram lists the last 7 days.
+- The amount, description, balance and last 4 digits of the account are kept. The full text of a notification still isn't.
+- Needs migration `0007_money`. The website also gets the labelling of 26 December in its quick add.
+
 ## Payments from iPhone notifications (bot only, 26 December 2026)
 
 - `/auto` in Telegram gives the steps and a private key for an iPhone shortcut (iOS 27 or later) that sends payment notifications to the bot. `/auto_off` stops it.

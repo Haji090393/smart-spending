@@ -8,7 +8,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boughtSupplies, crossedLimits, eveningMessage, scopes, weekMessage } from '../../../public/js/alerts.js';
 import { addDays, monthStart } from '../../../public/js/dates.js';
 import { formatMoney, parseQuick } from '../../../public/js/money.js';
-import { appOf, readPayment, showNotification } from '../../../public/js/payments.js';
+import { appOf, moneyList, readPayment, showNotification } from '../../../public/js/payments.js';
 import { limitsOf, placeFor, scopeOf } from '../../../public/js/plan.js';
 import { byLabel, sum } from '../../../public/js/report.js';
 
@@ -28,6 +28,7 @@ If I pick the wrong label, tap Change label and I'll remember it.
 
 /today shows today's spending
 /week shows this week
+/money lists money in and out for 7 days
 /auto logs payments from your iPhone's notifications
 
 To scan a receipt, open ${APP}`;
@@ -37,6 +38,11 @@ const vietnamDay = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 
 async function sha256(text: string) {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+// Always the same id for the same text, so that nothing is saved twice.
+async function idFrom(text: string) {
+  const hash = await sha256(text);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 const webhookSecret = () => sha256(`${TOKEN}:webhook`);
 
@@ -140,8 +146,7 @@ async function log(chat: number, user: string, messageId: number, text: string) 
 
   const { scope, label_id } = placeFor(quick.note, data, history);
   // The id comes from the message, so a message Telegram sends twice is saved once.
-  const hash = await sha256(`${chat}:${messageId}`);
-  const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  const id = await idFrom(`${chat}:${messageId}`);
   const row = { id, user_id: user, amount, note: quick.note.slice(0, 500), shop: '', label_id, objective_id: scope.objective.id, spent_on: today, source: 'quick' };
   const { error } = await db.from('spendings').insert(row);
   if (error?.code === '23505') return undefined;
@@ -190,7 +195,7 @@ async function connectPhone(chat: number, user: string) {
 
 I'll write here when the first notification arrives.
 
-Every notification from the apps you choose is sent to Smart Spending. I show each one here, without login codes and full account numbers. Smart Spending keeps only the amount and a short description. Money coming in and offers are not saved as spending.
+Every notification from the apps you choose is sent to Smart Spending. I show each one here, without login codes and full account numbers. Smart Spending keeps the amount, a short description, the last 4 digits of the account and the balance, to notice when one is missing. Money coming in and offers are not saved as spending.
 
 Keep the key private. Send /auto again for a new key, or /auto_off to stop.`, [
     [{ text: 'Copy the address', copy_text: { text: address } }],
@@ -208,34 +213,57 @@ async function payment(body: any) {
   const tell = (text: string, buttons?: unknown[][]) => (chat ? sayAgain(chat, text, buttons) : undefined);
   await ask(db.from('payment_keys').update({ used_at: new Date().toISOString() }).eq('user_id', user));
   if (!found.used_at) await tell("📱 Your iPhone is connected. Payments from its notifications will show up here.");
+  let gap: string | undefined;
   try {
-    await savePayment(user, chat, body, tell);
+    gap = await savePayment(user, chat, body, tell);
   } catch (error) {
     console.error('payment', error);
     await tell(`${appOf(body.app).name} sent this, but I could not save it. If you paid something, send it like “45k lunch”.\n\n${showNotification(body)}`);
     return Response.json({ ok: false, problem: 'Not saved' }, { status: 500 });
   }
+  if (gap && chat) {
+    // The phone gets its answer now. The warning waits for notifications that
+    // may still be on their way.
+    const warning = warnOfGap(user, chat, gap).catch((error) => console.error('gap', error));
+    // deno-lint-ignore no-explicit-any
+    const runtime = (globalThis as any).EdgeRuntime;
+    if (runtime?.waitUntil) runtime.waitUntil(warning);
+  }
   return Response.json({ ok: true });
 }
 
+// The bank's balance moved more than its notifications explain.
+async function warnOfGap(user: string, chat: number, id: string) {
+  await new Promise((resolve) => setTimeout(resolve, Number(env('GAP_WAIT_MS') || 20000)));
+  const [row] = await ask(mine('payments', user).eq('id', id));
+  if (!row?.gap) return;
+  const amount = formatMoney(Math.abs(row.gap));
+  const bank = appOf(row.app).name;
+  const sent = row.gap < 0
+    ? await sayAgain(chat, `⚠️ ${amount} left ${bank} without a notification reaching me, since the one before. It can be one payment or several. Please check your ${bank} app.`, [[{ text: 'Save it as spending', callback_data: `gap:${id}` }]])
+    : await sayAgain(chat, `⚠️ ${amount} came into ${bank} without a notification reaching me, since the one before. It is not counted as spending.`);
+  if (sent.result?.message_id) await ask(db.from('payments').update({ gap_message_id: sent.result.message_id }).eq('id', id).eq('user_id', user));
+}
+
+// Saves one notification. Returns its id when money moved unseen before it.
 // deno-lint-ignore no-explicit-any
-async function savePayment(user: string, chat: number | undefined, body: any, tell: (text: string, buttons?: unknown[][]) => unknown) {
+async function savePayment(user: string, chat: number | undefined, body: any, tell: (text: string, buttons?: unknown[][]) => unknown): Promise<string | undefined> {
   const part = (name: string) => String(body[name] ?? '').slice(0, 2000);
   const notification = { app: part('app'), title: part('title'), subtitle: part('subtitle'), text: part('text') };
   if (!`${notification.title}${notification.subtitle}${notification.text}`.trim()) {
     await tell('A notification arrived without its text. In the shortcut, check that title and text use the notification\'s Title and Body, and that your bank app shows previews in Settings > Notifications.');
-    return;
+    return undefined;
   }
   const read = readPayment(notification);
   // Every notification is shown, so the person can see that none is missing.
   const original = showNotification(notification);
   if (read.kind === 'ignore') {
     await tell(`${read.app.name} sent this. Nothing was saved.\n\n${original}`);
-    return;
+    return undefined;
   }
   if (read.kind === 'unsure') {
     await tell(`${read.app.name} sent a notification with an amount that I can't read. If you paid something, send it like “45k lunch”.\n\n${original}`);
-    return;
+    return undefined;
   }
   const today = vietnamDay(new Date());
   const [all, history] = await Promise.all([everything(user, today), choices(user)]);
@@ -245,9 +273,13 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
     p_user: user, p_app: read.app.key, p_in: read.kind === 'in', p_amount: read.amount, p_names: read.names,
     p_fingerprint: await sha256(Object.values(notification).join('\n')), p_better: !read.app.bank, p_top_up: read.topUp,
     p_note: row.note, p_label: label_id, p_objective: scope.objective.id, p_day: today,
+    p_balance: read.balance ?? null, p_account: read.account ?? null,
   }));
   const amount = formatMoney(read.amount);
 
+  if (saved.found_message_id && chat) {
+    await telegram('editMessageText', { chat_id: chat, message_id: saved.found_message_id, text: `✅ The missing ${amount} arrived after all.${saved.found_spending ? ' You had saved it already, so check that it is not counted twice.' : ''}` });
+  }
   if (saved.result === 'in' && !saved.twin) await tell(`${amount} came into ${read.app.name}. It is not counted as spending.\n\n${original}`);
   if (saved.result === 'in' && saved.twin) {
     await tell(`${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.\n\n${original}`, [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }]]);
@@ -267,12 +299,12 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
   }
   if (saved.result === 'saved' && chat) {
     const message_id = await confirm(chat, user, { ...row, id: saved.id }, all, original);
-    if (!message_id) return;
-    await ask(db.from('payments').update({ message_id }).eq('id', saved.id).eq('user_id', user));
+    if (message_id) await ask(db.from('payments').update({ message_id }).eq('id', saved.id).eq('user_id', user));
     // Another app may have described it better while the message was on its way.
     const [now] = await ask(mine('spendings', user).eq('id', saved.id));
-    if (now && now.note !== row.note) await redraw(chat, user, message_id, saved.id, all.data);
+    if (message_id && now && now.note !== row.note) await redraw(chat, user, message_id, saved.id, all.data);
   }
+  return saved.gap ? saved.id : undefined;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -300,7 +332,10 @@ async function press(query: { id: string; data?: string; message?: { message_id:
     await edit(gone ? `↩️ Removed ${formatMoney(gone.amount)}${gone.note ? ` · ${gone.note}` : ''}` : 'This was already removed.');
     return;
   }
-  if (action === 'skip') return edit('Not saved.');
+  if (action === 'skip') {
+    await ask(db.from('payments').update({ state: 'skipped' }).eq('id', id).eq('user_id', user).eq('state', 'asked'));
+    return edit('Not saved.');
+  }
   const data = await planOf(user);
   if (action === 'add') {
     const [waiting] = await ask(mine('payments', user).eq('id', id).eq('state', 'asked'));
@@ -311,6 +346,18 @@ async function press(query: { id: string; data?: string; message?: { message_id:
     if (error && error.code !== '23505') throw error;
     await ask(db.from('payments').update({ state: 'saved' }).eq('id', id).eq('user_id', user));
     return redraw(chat, user, query.message!.message_id, id, data);
+  }
+  if (action === 'gap') {
+    const [movement] = await ask(mine('payments', user).eq('id', id));
+    const spending = await idFrom(`gap:${id}`);
+    if (movement?.gap < 0 && !movement.gap_spending) {
+      const note = `Missed ${appOf(movement.app).name} payment`;
+      const { error } = await db.from('spendings').insert({ id: spending, user_id: user, amount: -movement.gap, note, objective_id: scopeOf(data).objective.id, spent_on: vietnamDay(new Date(movement.created_at)), source: 'quick' });
+      if (error && error.code !== '23505') throw error;
+      await ask(db.from('payments').update({ gap_spending: spending }).eq('id', id).eq('user_id', user));
+      return redraw(chat, user, query.message!.message_id, spending, data);
+    }
+    return edit(movement?.gap_spending ? 'This is already in your spending.' : 'Nothing is missing any more.');
   }
   if (action === 'pick') {
     // Offers the labels of the objective this spending belongs to.
@@ -353,6 +400,7 @@ async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
     await ask(db.from('payment_keys').delete().eq('user_id', user));
     return say(chat, 'Stopped. Notifications from your iPhone are no longer saved. You can also delete the shortcut.');
   }
+  if (text === '/money') return listMoney(chat, user);
   if (text === '/today' || text === '/week') {
     const today = vietnamDay(new Date());
     const all = await everything(user, today);
@@ -370,6 +418,29 @@ async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
   }
   if (!text || text.startsWith('/')) return say(chat, HELP);
   return log(chat, user, message.message_id, text);
+}
+
+// Money in and out in the last 7 days, newest first.
+async function listMoney(chat: number, user: string) {
+  const today = vietnamDay(new Date());
+  const from = addDays(today, -6);
+  const [movements, rows, data] = await Promise.all([
+    ask(mine('movements', user).gte('created_at', `${from}T00:00:00+07:00`).order('placed_at', { ascending: false }).limit(1000)), spendings(user, from), planOf(user),
+  ]);
+  const aside = new Set(scopes(data).flatMap((s) => s.setAside(rows)).map((r) => r.id));
+  const list = moneyList(movements, rows.filter((r) => !aside.has(r.id)), (at: string) => vietnamDay(new Date(at)));
+  if (!list.rows.length) return say(chat, 'No money in or out in the last 7 days.');
+  const lines = [`Money in and out, last 7 days`, `In: ${formatMoney(list.in)}`, `Out: ${formatMoney(list.out)}`];
+  let day = '';
+  // Telegram refuses longer messages.
+  for (const r of list.rows.slice(0, 40)) {
+    if (r.day !== day) lines.push('', `${r.day.slice(8)}/${r.day.slice(5, 7)}`);
+    day = r.day;
+    lines.push(`${r.check ? '⚠️ ' : ''}${r.type === 'in' ? '+' : '−'}${formatMoney(r.amount)} · ${(r.name || 'No note').slice(0, 40)}${r.check ? ` (${r.status})` : ''}`);
+  }
+  if (list.rows.length > 40) lines.push('', `${list.rows.length - 40} more.`);
+  lines.push('', `Open Money in ${APP} for the whole month.`);
+  return say(chat, lines.join('\n'));
 }
 
 async function evening() {
@@ -398,7 +469,7 @@ async function evening() {
 async function setup() {
   const me = await telegram('getMe', {});
   const hook = await telegram('setWebhook', { url: `${env('SUPABASE_URL')}/functions/v1/telegram`, secret_token: await webhookSecret(), allowed_updates: ['message', 'callback_query'] });
-  await telegram('setMyCommands', { commands: [{ command: 'today', description: "Today's spending" }, { command: 'week', description: 'This week' }, { command: 'auto', description: 'Log payments from iPhone notifications' }, { command: 'help', description: 'How to log spending' }] });
+  await telegram('setMyCommands', { commands: [{ command: 'today', description: "Today's spending" }, { command: 'week', description: 'This week' }, { command: 'money', description: 'Money in and out' }, { command: 'auto', description: 'Log payments from iPhone notifications' }, { command: 'help', description: 'How to log spending' }] });
   return { bot: me.result?.username ?? null, ok: Boolean(me.ok && hook.ok), problem: me.description ?? (hook.ok ? undefined : hook.description) };
 }
 

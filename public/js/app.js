@@ -5,6 +5,7 @@ import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
 import { formatMoney, parseAmount, parseQuick } from './money.js';
 import { limitsOf, monthOf, takeObjective } from './plan.js';
+import { moneyView } from './movements.js';
 import { bestReading } from './receipt.js';
 import { byLabel, limitState, sum, supplyStatus, weeklyReport } from './report.js';
 import { beginSetup, setupView } from './setup.js';
@@ -170,7 +171,7 @@ function spendingSheet(row, preset) {
   field('Shop or person', h('input', { name: 'shop', maxLength: 120, value: row?.shop ?? '', oninput: guess })),
   field('Note', h('input', { name: 'note', maxLength: 500, value: row?.note ?? '', oninput: guess })),
   h('label', { class: 'check', hidden: Boolean(row) }, h('input', { type: 'checkbox', name: 'favourite' }), 'Also save as a favourite'),
-  row && h('p', { class: 'hint' }, `Added ${new Date(row.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}, ${{ manual: 'by hand', quick: 'with quick add', image: 'from an image' }[row.source]}.`),
+  row && h('p', { class: 'hint' }, `Added ${new Date(row.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}, ${state.movements.some((m) => m.id === row.id) ? 'from a phone notification' : { manual: 'by hand', quick: 'with quick add', image: 'from an image' }[row.source]}.`),
   h('div', { class: 'actions' },
     row && h('button', { type: 'button', class: 'danger', onclick: (e) => confirmDelete(e.currentTarget, async () => { await db.remove('spendings', row.id); closeSheet(); await refresh(); toast('Deleted.'); }) }, 'Delete'),
     h('button', { type: 'submit', class: 'main' }, 'Save'))));
@@ -468,7 +469,7 @@ function authView(mode = 'login', message = '') {
 
 // ---------- Navigation ----------
 
-const VIEWS = { spending: ['Spending', spendingView], budget: ['Budget', () => budgetView((label) => spendingSheet(undefined, label))], report: ['Report', reportView], supplies: ['Supplies', suppliesView] };
+const VIEWS = { spending: ['Spending', spendingView], budget: ['Budget', () => budgetView((label) => spendingSheet(undefined, label))], report: ['Report', reportView], money: ['Money', () => moneyView(spendingSheet, moveMonth)], supplies: ['Supplies', suppliesView] };
 
 function go(tab) {
   Object.assign(state, { tab, wallet: null });

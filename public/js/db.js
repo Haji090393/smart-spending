@@ -1,4 +1,5 @@
 import { SUPABASE_KEY, SUPABASE_URL } from './config.js';
+import { addDays, toDate } from './dates.js';
 
 export const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -17,6 +18,18 @@ export async function spendingsBetween(from, to) {
       .gte('spent_on', from).lte('spent_on', to)
       .order('spent_on', { ascending: false }).order('created_at', { ascending: false }).order('id')
       .range(rows.length, rows.length + PAGE - 1));
+    rows.push(...page);
+    if (page.length < PAGE) return rows;
+  }
+}
+
+// Money in and out, read from the phone's notifications.
+export async function movementsBetween(from, to) {
+  const rows = [];
+  for (;;) {
+    const page = await ask(client.from('movements').select('*')
+      .gte('created_at', toDate(from).toISOString()).lt('created_at', toDate(addDays(to, 1)).toISOString())
+      .order('placed_at').order('id').range(rows.length, rows.length + PAGE - 1));
     rows.push(...page);
     if (page.length < PAGE) return rows;
   }

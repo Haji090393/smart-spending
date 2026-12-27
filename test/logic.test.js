@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
 import { learnedLabel, suggestLabel } from '../public/js/labels.js';
 import { TEMPLATES, limitsOf, monthOf, placeFor, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
-import { readPayment, showNotification } from '../public/js/payments.js';
+import { moneyList, readPayment, showNotification } from '../public/js/payments.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
 import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
@@ -261,4 +261,27 @@ test('a shown notification hides login codes and full account numbers', () => {
   const text = 'Tài khoản: 19000000001234\nSố dư: VND 2,350,000\nTHANH TOAN 400000...1111 NGAY 26/12/2026';
   assert.equal(showNotification({ title: '+ VND 388', text }), '+ VND 388\nTài khoản: …1234\nSố dư: VND 2,350,000\nTHANH TOAN 400000...1111 NGAY 26/12/2026');
   assert.doesNotMatch(showNotification({ title: 'Techcombank', text: 'Mã OTP của bạn là 123456' }), /\d/);
+});
+
+test('a bank notification gives its balance and account', () => {
+  const read = (app, title, text) => { const r = readPayment({ app, title, text }); return [r.balance, r.account, r.note]; };
+  assert.deepEqual(read('Techcombank', '+ VND 7,000', 'Tài khoản: 19000000001234\nSố dư: VND 1,500,000\nNGUYEN VAN A chuyen tien'), [1500000, '1234', 'NGUYEN VAN A chuyen tien']);
+  assert.deepEqual(read('MSB', 'MSB', 'TK 0123xxx789 -45,000VND luc 12:05. So du 2,350,000VND. ND: an trua'), [2350000, '3789', 'an trua']);
+});
+
+test('money in and out: one line for each movement, and what does not match', () => {
+  const at = (minute) => `2026-12-26T09:${minute}:00Z`;
+  const move = (id, minute, state, amount, rest) => ({ id, app: 'techcombank', created_at: at(minute), placed_at: at(minute), state, amount, note: '', gap: 0, gap_spending: null, twin: null, spending: null, ...rest });
+  const spend = (id, amount, note) => ({ id, amount, note, shop: '', spent_on: TODAY, created_at: at('30') });
+  const list = moneyList([
+    move('a', '01', 'saved', 45000, { spending: spend('a', 45000, 'GrabFood') }),
+    move('b', '02', 'same', 45000, { app: 'grab', twin: 'a', spending: spend('a', 45000, 'GrabFood') }),
+    move('c', '03', 'in', 5000, { gap: -32000 }),
+    move('d', '04', 'saved', 9000, { note: 'tea' }),
+  ], [spend('a', 45000, 'GrabFood'), spend('h', 20000, 'cash')], (t) => t.slice(0, 10));
+  assert.deepEqual([list.in, list.out], [5000, 106000]);
+  assert.deepEqual(list.rows.map((r) => [r.id, r.status, r.check]), [
+    ['h', 'Logged by you', false], ['d', 'Not in your spending', true], ['c', '', false], ['gap-c', 'No notification arrived', true], ['a', 'In your spending', false],
+  ]);
+  assert.deepEqual(list.rows.at(-1).apps, ['Techcombank', 'Grab']);
 });

@@ -23,12 +23,14 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 ## Rules that must stay true
 
 - Amounts are whole đồng. Days are local calendar days, written `YYYY-MM-DD`.
+- Money coming in is listed but never counts as spending or changes a budget.
+- `log_payment` keeps the bank's own order in `placed_at`, because notifications can arrive out of order. A `gap` is money that moved unseen just before that row.
 - Money set aside never counts as spending, in any total, goal, limit or report.
 - Left to spend = monthly amount − `save` wallets − spending. Weekly goal suggestion = what is left after `save` wallets and fixed costs, × 12 / 52.
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
 - Deleting a label or a wallet never deletes spending.
 - Images are read on the device and never uploaded.
-- The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Login codes are never shown.
+- The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Only the amount, description, balance and last 4 digits of the account are kept, in `payments`. Login codes are never shown.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
 - Text goes on the page through `h()` in `ui.js`, never as HTML.
@@ -40,7 +42,8 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/js/plan.js` | Objectives, wallets, the suggested sets, and the sums. Shared with the bot |
 | `public/js/report.js`, `alerts.js` | Weekly report, limits, evening message. Shared with the bot |
 | `public/js/money.js`, `dates.js`, `labels.js` | Reading amounts, dates, label suggestions by keyword. Shared with the bot |
-| `public/js/payments.js` | Reading payment notifications. Used by the bot |
+| `public/js/payments.js` | Reading payment notifications, and the list of money in and out. Shared with the bot |
+| `public/js/movements.js` | Money page |
 | `public/js/state.js` | What the app knows, loading, shared inputs |
 | `public/js/app.js` | Spending, report, supplies, alerts, login, navigation |
 | `public/js/budget.js`, `setup.js` | Budget screen, first-time setup |
@@ -76,5 +79,5 @@ To check the bot, run `select private.call_telegram('status')` in the database, 
 
 ## Decided, and left for later
 
-- Later: shared family accounts, bank balances, carrying unused money into the next month.
+- Later: shared family accounts, carrying unused money into the next month.
 - `settings.monthly_budget`, `settings.weekly_goal` and `labels.icon` are left from version 1 and no longer used.

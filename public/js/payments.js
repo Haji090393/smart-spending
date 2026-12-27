@@ -1,6 +1,6 @@
-// Reads the text of a bank, ride or e-wallet notification with fixed rules.
-// Used by the Telegram bot, so it must not use browser features.
-import { plain } from './money.js';
+// Reads the text of a bank, ride or e-wallet notification with fixed rules,
+// and lists the money that moved. Shared by the app and the Telegram bot.
+import { formatMoney, plain } from './money.js';
 
 // Known apps, by the name or the identifier the phone sends. A bank's
 // notification can name the app that was paid: Moca is Grab's payment service.
@@ -41,6 +41,16 @@ function description(lines) {
   return text.replace(/[\p{L}\p{N}]*\d[\d.*x/:-]{5,}[\p{L}\p{N}]*/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s\-.]+|[\s\-.]+$/g, '').slice(0, 120);
 }
 
+// The balance after the movement, and the last digits of the account.
+function bankState(words) {
+  const balance = words.match(/(?:so du|\bsd|balance)[^\d\n-]{0,15}(-?)(\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{2})?(?!\d)/);
+  const account = words.match(/(?:tai khoan|\btk|account)[^\d\n]{0,8}([\dx*.]*\d{3,4})\b/);
+  return {
+    balance: balance ? toNumber(balance[2]) * (balance[1] ? -1 : 1) : null,
+    account: account ? account[1].replace(/\D/g, '').slice(-4) : null,
+  };
+}
+
 // The notification as shown to the person in Telegram. Login codes are left
 // out, and account and phone numbers keep only their last 4 digits.
 export function showNotification({ title, subtitle, text }) {
@@ -51,13 +61,14 @@ export function showNotification({ title, subtitle, text }) {
 
 // Returns { kind, app, amount, note, names, topUp }. kind is 'out' (money
 // spent), 'in' (money received), 'unsure' (looks like a payment, but can't be
-// read) or 'ignore'. names lists the apps that the text says were paid.
+// read) or 'ignore'. names lists the apps that the text says were paid. A bank
+// also gives its balance and account.
 export function readPayment({ app: source, title, subtitle, text }) {
   const app = appOf(source);
   const lines = [title, subtitle, text].flatMap((part) => String(part ?? '').normalize('NFC').split('\n')).map((l) => l.trim()).filter(Boolean);
   const words = plain(lines.join('\n')).replace(/₫/g, 'd').replace(/[−–]/g, '-');
   const named = APPS.filter((a) => a.key !== app.key && a.named?.test(words));
-  const result = { app, kind: 'ignore', amount: null, note: '', names: named.map((a) => a.key), topUp: false };
+  const result = { app, kind: 'ignore', amount: null, note: '', names: named.map((a) => a.key), topUp: false, ...(app.bank && bankState(words)) };
   if (CODE.test(words) || NOT_CHARGED.test(words)) return result;
 
   const signed = words.match(SIGNED);
@@ -74,11 +85,51 @@ export function readPayment({ app: source, title, subtitle, text }) {
   else return { ...result, kind: KNOWN_FORMAT.has(app.key) ? 'ignore' : 'unsure' };
 
   result.amount = amount;
-  if (result.kind === 'in') return result;
+  if (result.kind === 'in') return { ...result, note: description(lines) };
   if (app.key === 'grab') result.note = /grabfood/.test(words) ? 'GrabFood' : /\bride\b|\bdriver\b|chuyen xe|tai xe/.test(words) ? 'Grab ride' : 'Grab';
   else if (app.bank) {
     result.topUp = TOP_UP.test(words);
     result.note = (!result.topUp && named[0]?.name) || description(lines) || app.name;
   } else result.note = app.name;
   return result;
+}
+
+// Money in and out, newest first. movements come from the database view of that
+// name. spendings adds what was logged by hand. dayOf turns a time into a day.
+// check marks what doesn't match between the notifications and the spending.
+export function moneyList(movements, spendings, dayOf) {
+  const rows = [];
+  const byId = new Map();
+  const counted = new Map();
+  for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
+    const app = appOf(m.app).name;
+    const row = { id: m.id, at: m.created_at, day: dayOf(m.created_at), app, apps: [app] };
+    if (m.gap && !m.gap_spending) {
+      rows.push({ ...row, id: `gap-${m.id}`, type: m.gap > 0 ? 'in' : 'out', amount: Math.abs(m.gap), name: 'Missing', status: 'No notification arrived', check: true });
+    }
+    // Two apps announced the same payment, so it is listed once.
+    const first = byId.get(m.twin) ?? (m.spending && counted.get(m.spending.id));
+    if (first && (m.state === 'same' || m.state === 'skipped') && first.type === 'out') {
+      if (!first.apps.includes(app)) first.apps.push(app);
+      continue;
+    }
+    const spending = m.spending;
+    const type = m.state === 'in' ? 'in' : 'out';
+    const status = type === 'in' ? ''
+      : spending ? (spending.amount === m.amount ? 'In your spending' : `In your spending as ${formatMoney(spending.amount)}`)
+      : m.state === 'asked' ? 'Answer in Telegram' : 'Not in your spending';
+    const full = { ...row, type, amount: m.amount, name: spending?.shop || spending?.note || m.note || app, spending, status, check: type === 'out' && spending?.amount !== m.amount };
+    rows.push(full);
+    byId.set(m.id, full);
+    if (spending) counted.set(spending.id, full);
+  }
+  const known = new Set(movements.map((m) => m.spending?.id));
+  for (const s of spendings) {
+    if (!known.has(s.id)) rows.push({ id: s.id, at: s.created_at, day: s.spent_on, app: null, apps: [], type: 'out', amount: s.amount, name: s.shop || s.note, spending: s, status: 'Logged by you', check: false });
+  }
+  // Rows of one day keep the bank's order, which can differ from the arrival.
+  const order = new Map(rows.map((r, i) => [r, i]));
+  rows.sort((a, b) => (a.day === b.day ? (a.app && b.app ? order.get(b) - order.get(a) : a.at < b.at ? 1 : -1) : a.day < b.day ? 1 : -1));
+  const total = (type) => rows.filter((r) => r.type === type).reduce((sum, r) => sum + r.amount, 0);
+  return { rows, in: total('in'), out: total('out') };
 }

@@ -9,6 +9,7 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
 - **Report:** each week against the goal, with tips from fixed rules, and each wallet against its plan.
 - **Supplies:** household items and when to restock them.
+- **Money:** all money in and out from phone notifications, to check against the bank.
 - **Telegram:** log spending by message, name `business` or `family` anywhere in it to log there, and get an evening message with reminders, limits, supplies and the Sunday report.
 
 Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal. These rules and the suggested wallets are in `public/js/plan.js`.
@@ -35,7 +36,7 @@ There is no bundler. `npm run build` copies the library files into `public/vendo
 
 ### Payments from iPhone notifications
 
-Send `/auto` to the bot for the steps. A shortcut on the phone (iOS 27 or later) sends the notifications of the chosen apps to `/telegram/payment` with a private key. `public/js/payments.js` reads them with fixed rules, and `log_payment` in the database saves each payment once, even when a bank and Grab both announce it. The bot shows every notification it receives, without login codes and full account numbers. The text itself is not stored in the database.
+Send `/auto` to the bot for the steps. A shortcut on the phone (iOS 27 or later) sends the notifications of the chosen apps to `/telegram/payment` with a private key. `public/js/payments.js` reads them with fixed rules, and `log_payment` in the database saves each payment once, even when a bank and Grab both announce it. The bot shows every notification it receives, without login codes and full account numbers. The text itself is not stored in the database. The amount, description, balance and last 4 digits of the account are, for the Money page and `/money`. When the balance shows that money moved without a notification, the bot says so.
 
 ## Libraries
 
