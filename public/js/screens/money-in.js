@@ -57,7 +57,7 @@ export function moneyInView() {
                 lead: tile('coin'),
                 name: 'Cash',
                 right: formatMoney(cash.amount),
-                sub: `You counted it ${dayName(dayOf(cash.created_at))}`,
+                sub: `${dayName(dayOf(cash.created_at))}, as you counted`,
               }),
           ),
           h(

@@ -418,7 +418,7 @@ group('Paybacks and checks in a browser', {
     await page.getByRole('button', { name: 'To check (3)' }).click(); await fits(); await shot('check'); assert.equal(await page.locator('#tabs .count').textContent(), '3');
     assert.ok(await page.evaluate(() => { const t = document.querySelector('#tabs'), c = t.querySelector('.count'); c.textContent = '38'; const right = t.lastElementChild.getBoundingClientRect().right, edge = t.getBoundingClientRect().right; c.textContent = '3'; return right <= edge; }), 'the tabs hold a count of two digits');
     await page.getByRole('button', { name: /highlands/ }).click(); await tap('Save'); await page.getByText('Changes saved.').waitFor(); await page.getByRole('button', { name: 'To check (2)' }).waitFor(); await tap('All');
-    await page.getByRole('button', { name: /nha hang/ }).click(); await sheet.getByText('They’ll pay me back').click(); await tap('Save'); await page.getByText('Enter your own share').waitFor(); await sheet.getByLabel('Your own share').fill('200k'); await fits(); await shot('share', '#sheet'); await tap('Save'); await page.getByText('Your share of 600.000đ').waitFor(); assert.equal(owes(p).split(', ')[0], '200000+400000'); await shot('shared');
+    await page.getByRole('button', { name: /nha hang/ }).click(); await sheet.getByText('They’ll pay me back').click(); await tap('Save'); await page.getByText('Enter your own share').waitFor(); await sheet.getByLabel('Your own share').fill('200k'); await fits(); await sheet.getByText('Who was it for?').evaluate((e) => { e.closest('dialog').scrollTop += e.getBoundingClientRect().top - 220; }); await shot('share', '#sheet'); await tap('Save'); await page.getByText('Your share of 600.000đ').waitFor(); assert.equal(owes(p).split(', ')[0], '200000+400000'); await shot('shared');
     await tap('Money in'); await page.getByRole('heading', { name: 'Owed to you' }).waitFor(); await fits(); await shot('owed'); assert.equal(await page.locator('main .big').textContent(), '5.325.000đ');
     await page.getByRole('button', { name: /LAN CK/ }).click(); await shot('friend', '#sheet'); await tap('Yes, for this bill'); await page.getByText(/250\.000đ paid back for nha hang voi ban/).first().waitFor(); assert.equal(back(p), 'nha hang voi ban 150000');
     await page.getByRole('button', { name: /LAN CK/ }).click(); await tap('This wasn’t from a friend'); await page.getByText('It counts as money in again.').waitFor(); assert.equal(back(p), 'nha hang voi ban 400000');
@@ -450,9 +450,13 @@ group('The types and budgets in a browser', {
     });
     await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
     await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 }); await fits(); await shot('scan', '#sheet');
-    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.getByLabel('Objective').selectOption({ label: 'Business' }); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
+    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.locator('#sheet').getByText('Someone else').click(); await page.locator('#sheet').getByText('Business', { exact: true }).click(); assert.equal(await page.locator('#sheet').getByText('Someone else').isVisible(), false); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
     await tap('Report'); await tap('All'); await page.getByText('By objective').waitFor(); assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await fits(); await shot('report-together');
     await page.getByRole('button', { name: /^Personal ?0đ/ }).click(); assert.equal(await page.getByText('By objective').count(), 0);
+    assert.equal(sql(`select given from spendings where user_id = '${p.id}' and source = 'image'`), 'f');
+    // The same receipt, paid for friends.
+    await tap('Money out'); await tap('All'); await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') }); await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 });
+    await page.locator('#sheet').getByText('Personal', { exact: true }).click(); await page.locator('#sheet').getByText('Someone else').click(); await tap('Confirm'); await page.getByText(/It counts in Giving/).waitFor(); await page.getByText('Giving, Eating out').first().waitFor();
     // The reader writes notes about its settings and the image as errors.
     assert.deepEqual(errors.filter((e) => !/^(Warning: Parameter not found|Estimating resolution|Detected \d+ diacritics|Image too small|Line cannot)/.test(e)), []);
   }),

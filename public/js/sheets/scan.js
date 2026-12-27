@@ -1,10 +1,17 @@
 // Reading images, then checking what was read before it is saved.
-import { scope, suggest } from '../data/state.js';
+import { scope, scopeWith, suggest } from '../data/state.js';
 import { bestReading } from '../images/receipt.js';
 import { today } from '../shared/dates.js';
 import { formatMoney, parseAmount } from '../shared/money.js';
 import { byLabel, sum } from '../shared/report.js';
-import { amountInput, fillLabels, labelSelect, needAmount, objectivePicker } from '../ui/inputs.js';
+import {
+  amountInput,
+  fillLabels,
+  labelSelect,
+  needAmount,
+  objectivePicker,
+  whoPicker,
+} from '../ui/inputs.js';
 import { closeSheet, field, form, h, sheet } from '../ui/ui.js';
 import { saveSpending, spendingSheet } from './spending.js';
 
@@ -59,6 +66,7 @@ export async function reviewImages(files, index = 0) {
 
 function reviewSheet(title, file, result, next) {
   let objective = scope().objective.id;
+  let given = false;
   const whole = () =>
     suggest(result.shop, scope(objective)) ?? suggest(result.note, scope(objective)) ?? null;
   const labelFor = (name) => suggest(name, scope(objective)) ?? whole();
@@ -144,8 +152,14 @@ function reviewSheet(title, file, result, next) {
     linesBox.hidden = !split;
   };
   show();
+  // Only an objective with a Giving wallet asks who it was for.
+  const who = whoPicker('me', (value) => {
+    given = value === 'other';
+  });
+  who.hidden = !scope(objective).giving;
   const picker = objectivePicker(objective, (id) => {
     objective = id;
+    who.hidden = !scope(id).giving;
     fillLabels(label, label.value, id);
     label.value ||= mostly() ?? '';
     for (const e of editors) {
@@ -205,7 +219,12 @@ function reviewSheet(title, file, result, next) {
             },
           ];
         }
-        await saveSpending(rows, { undo: true });
+        // Set only where it counts, so not for a gift or money set aside.
+        const treat = (row) => given && scopeWith(row).isGiven({ ...row, given: true });
+        await saveSpending(
+          rows.map((row) => ({ ...row, given: treat(row) })),
+          { undo: true },
+        );
         next();
       },
       notes.length > 0 &&
@@ -230,6 +249,7 @@ function reviewSheet(title, file, result, next) {
         }),
       ),
       !isList && lines.length > 1 && h('label', { class: 'check' }, toggle, 'Split the items by label'),
+      who,
       picker,
       oneBox,
       linesBox,

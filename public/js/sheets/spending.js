@@ -18,10 +18,17 @@ import { formatMoney } from '../shared/money.js';
 import { paidOf } from '../shared/payments.js';
 import { limitsOf, scopes } from '../shared/plan.js';
 import { sum } from '../shared/report.js';
-import { KINDS } from '../shared/templates.js';
 import { pictureOf } from '../ui/icons.js';
-import { amountInput, confirmDelete, labelSelect, needAmount, optionalAmount } from '../ui/inputs.js';
-import { busy, closeSheet, field, form, h, picture, segments, sheet, toast } from '../ui/ui.js';
+import {
+  amountInput,
+  confirmDelete,
+  labelSelect,
+  needAmount,
+  objectivePicker,
+  optionalAmount,
+  whoPicker,
+} from '../ui/inputs.js';
+import { busy, closeSheet, field, form, h, picture, sheet, toast } from '../ui/ui.js';
 import { movementSheet } from './movement.js';
 
 export async function saveSpending(rows, { undo = false } = {}) {
@@ -153,17 +160,14 @@ function kindPicker(row, note) {
         ),
         // Giving is offered only where it changes something. A gift is in
         // Giving already.
-        segments(
-          'Who was it for?',
-          [['me', 'Me'], counts && ['other', 'Someone else'], ['shared', 'They’ll pay me back']].filter(
-            Boolean,
-          ),
+        whoPicker(
           shared ? 'shared' : counts && given ? 'other' : 'me',
-          (v) => {
-            given = v === 'other';
-            shared = v === 'shared';
+          (who) => {
+            given = who === 'other';
+            shared = who === 'shared';
             draw();
           },
+          { other: counts, shared: true },
         ),
         shared && field('Your own share', mine.input, mine.hint),
         shared &&
@@ -188,19 +192,13 @@ function kindPicker(row, note) {
               `${walletOf(label_id) ? `, not in ${walletOf(label_id).name}` : ''}.${label_id ? ` It still shows as ${labelName(label_id).toLowerCase()}.` : ''}`,
             ),
           ),
-        state.objectives.length > 1 &&
-          segments(
-            'Objective',
-            state.objectives.map((o) => [o.id, KINDS[o.kind].name, o.kind]),
-            own.objective.id,
-            (id) => {
-              const to = scope(id);
-              label_id =
-                to.labels.find((l) => l.name === labelOf(label_id)?.name)?.id ?? suggest(note(), to) ?? null;
-              own = to;
-              draw();
-            },
-          ),
+        objectivePicker(own.objective.id, (id) => {
+          const to = scope(id);
+          label_id =
+            to.labels.find((l) => l.name === labelOf(label_id)?.name)?.id ?? suggest(note(), to) ?? null;
+          own = to;
+          draw();
+        }),
       ].filter(Boolean),
     );
   };
