@@ -8,10 +8,28 @@ const APPS = [
   { key: 'techcombank', name: 'Techcombank', bank: true, is: /techcombank|\btcb\b/ },
   { key: 'msb', name: 'MSB', bank: true, is: /\bmsb\b/ },
   { key: 'grab', name: 'Grab', is: /grab/, named: /\bmoca\b|\bgrab/ },
-  { key: 'be', name: 'Be', is: /^be\b|\bbe group\b|\bbegroup\b|xyz\.be\b/, named: /\bbe group\b|\bbegroup\b/ },
+  { key: 'be', name: 'Be', is: /^be\b|\bbe group\b|\bbegroup\b|xyz\.be\b/, named: /\bbe group\b|\bbegroup\b|\bbe ?(food|bike|car)\b/ },
+  { key: 'greensm', name: 'Green SM', is: /(green|xanh) ?sm/, named: /(green|xanh) ?sm\b/ },
+  { key: 'shopee', name: 'Shopee', is: /shopee/, named: /\bshopee/ },
+  { key: 'tiktok', name: 'TikTok Shop', is: /tiktok/, named: /\btiktok/ },
   { key: 'momo', name: 'MoMo', is: /momo/, named: /\bmomo\b/ },
 ];
 const KNOWN_FORMAT = new Set(['techcombank', 'grab']);
+
+// Subscriptions, by the name on a card charge. A store such as Apple bills for
+// many services, so its name alone doesn't say which one it was.
+const SERVICES = [
+  { name: 'ChatGPT', is: /\bopenai\b|\bchatgpt\b/ },
+  { name: 'Claude', is: /\banthropic\b|\bclaude\b/ },
+  { name: 'iCloud', is: /\bicloud\b/ },
+  { name: 'Google One', is: /google ?\*? ?(one|storage|photos)\b/ },
+  { name: 'YouTube Premium', is: /google ?\*? ?youtube|\byoutube ?premium\b/ },
+  { name: 'Netflix', is: /\bnetflix\b/ },
+  { name: 'Spotify', is: /\bspotify\b/ },
+  { name: 'Apple', store: true, is: /apple\.com|itunes\.com|\bapple services\b/ },
+  { name: 'Google', store: true, is: /\bgoogle ?\*|\bgoogle ?play\b/ },
+];
+export const STORES = SERVICES.filter((s) => s.store).map((s) => s.name);
 
 const NUMBER = String.raw`(\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{2})?(?![\d]|[.,]\d)`;
 const MONEY = String.raw`(?:(?:\bvnd|\bd)\s*${NUMBER}|(?<![\d.,])${NUMBER}\s*(?:vnd|d)\b)`;
@@ -25,7 +43,9 @@ const REFUND = /(has been|was|been) refunded|da (duoc )?hoan (tien|lai)|refund (
 const PROMOTION = /uu dai|khuyen mai|giam (gia|ngay|den|toi)|voucher|promo|discount|\boff\b|cashback|tang ngay|chi tu/;
 const CHARGED = /(has been|was|been) charged|da (thanh toan|tru|bi tru)|thanh toan thanh cong|payment (of|successful)|\bpaid\b|ghi no|debited/;
 const RECEIVED = /ghi co|nhan duoc|credited|\breceived\b/;
-const TOP_UP = /nap (tien )?(vao )?(vi|momo|zalopay)|cash ?in|top ?up/;
+const TOP_UP = /nap (tien )?(vao )?(vi|momo|zalopay|shopeepay)|cash ?in|top ?up/;
+const FOOD = { grab: 'GrabFood', be: 'beFood', shopee: 'ShopeeFood' };
+const WITHDRAWN = /\brut tien\b|\batm (wdl|withdrawal)\b|cash withdrawal/;
 
 export const appOf = (text) => {
   const words = plain(text);
@@ -38,7 +58,8 @@ function description(lines) {
   const balance = lines.findIndex((l) => /so du|\bsd\b|balance/.test(plain(l)));
   const labelled = lines.map((l) => l.match(/(?:n[oộ]i dung|\bND|description)\s*:\s*(.+)$/iu)?.[1]).find(Boolean);
   const text = labelled ?? (balance >= 0 ? lines.slice(balance + 1).join(' ') : '');
-  return text.replace(/[\p{L}\p{N}]*\d[\d.*x/:-]{5,}[\p{L}\p{N}]*/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s\-.]+|[\s\-.]+$/g, '').slice(0, 120);
+  return text.replace(/[\p{L}\p{N}]*\d[\d.*x/:-]{5,}[\p{L}\p{N}]*/gu, ' ').replace(/\s+/g, ' ')
+    .replace(/[\s\-.]*(mã tham chiếu|ma tham chieu)[\s:\-.]*$/i, '').replace(/^[\s\-.]+|[\s\-.]+$/g, '').slice(0, 120);
 }
 
 // The balance after the movement, and the last digits of the account.
@@ -61,16 +82,16 @@ export function showNotification({ title, subtitle, text }) {
   return all.replace(/\d{4,}(?=\d{4}(?!\d))/g, '…').slice(0, 800);
 }
 
-// Returns { kind, app, amount, note, names, topUp }. kind is 'out' (money
+// Returns { kind, app, amount, note, names, topUp, cash }. kind is 'out' (money
 // spent), 'in' (money received), 'unsure' (looks like a payment, but can't be
-// read) or 'ignore'. names lists the apps that the text says were paid. A bank
-// also gives its balance and account.
+// read) or 'ignore'. names lists the apps that the text says were paid. cash
+// is true for money taken out as cash. A bank also gives its balance and account.
 export function readPayment({ app: source, title, subtitle, text }) {
   const app = appOf(source);
   const lines = [title, subtitle, text].flatMap((part) => String(part ?? '').normalize('NFC').split('\n')).map((l) => l.trim()).filter(Boolean);
   const words = plain(lines.join('\n')).replace(/₫/g, 'd').replace(/[−–]/g, '-');
   const named = APPS.filter((a) => a.key !== app.key && a.named?.test(words));
-  const result = { app, kind: 'ignore', amount: null, note: '', names: named.map((a) => a.key), topUp: false, ...(app.bank && bankState(words)) };
+  const result = { app, kind: 'ignore', amount: null, note: '', names: named.map((a) => a.key), topUp: false, cash: false, ...(app.bank && bankState(words)) };
   const signed = words.match(SIGNED);
   // A bank that writes the new balance did move the money, whatever the
   // description says, such as a refund for a cancelled order.
@@ -90,13 +111,22 @@ export function readPayment({ app: source, title, subtitle, text }) {
 
   result.amount = amount;
   if (result.kind === 'in') return { ...result, note: description(lines) };
-  if (app.key === 'grab') result.note = /grabfood/.test(words) ? 'GrabFood' : /\bride\b|\bdriver\b|chuyen xe|tai xe/.test(words) ? 'Grab ride' : 'Grab';
+  const food = words.match(/\b(grab|be|shopee) ?food\b/);
+  if (food && !app.bank) result.note = FOOD[food[1]];
+  else if (['grab', 'be', 'greensm'].includes(app.key)) result.note = /\bride\b|\bdriver\b|chuyen (xe|di)|tai xe/.test(words) ? `${app.name} ride` : app.name;
   else if (app.bank) {
     result.topUp = TOP_UP.test(words);
-    result.note = (!result.topUp && named[0]?.name) || description(lines) || app.name;
+    result.cash = !result.topUp && WITHDRAWN.test(words);
+    const service = SERVICES.find((s) => s.is.test(words));
+    result.note = result.cash ? 'Cash withdrawal'
+      : (!result.topUp && ((food && FOOD[food[1]]) || named[0]?.name || service?.name)) || description(lines) || app.name;
   } else result.note = app.name;
   return result;
 }
+
+// What was paid. amount is only the person's own share, and owed is the part
+// that friends pay back.
+export const paidOf = (spending) => spending.amount + (spending.owed ?? 0);
 
 // Money in and out, newest first. movements come from the database view of that
 // name. spendings adds what was logged by hand, and what notifications saved.
@@ -105,6 +135,7 @@ export function readPayment({ app: source, title, subtitle, text }) {
 //   counted   whether it is in the totals
 //   apps      the apps whose notifications it matches
 //   check     whether the notifications and the spending disagree
+//   todo      what the person still has to look at, or ''
 // isAside tells whether a spending is money set aside, which never counts.
 export function moneyList(movements, spendings, dayOf, isAside = () => false) {
   const rows = [];
@@ -113,12 +144,16 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
   const all = new Map(movements.map((m) => [m.id, m]));
   const spendingOf = new Map(spendings.map((s) => [s.id, s]));
   // Spending that a late notification counted again.
-  const twice = new Set(movements.filter((m) => m.gap_spending && spendingOf.has(m.gap_spending) && spendingOf.get(m.gap_spending).amount !== -m.gap).map((m) => m.gap_spending));
+  const twice = new Set(movements.filter((m) => m.gap_spending && spendingOf.has(m.gap_spending) && paidOf(spendingOf.get(m.gap_spending)) !== -m.gap).map((m) => m.gap_spending));
   for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
     const app = appOf(m.app).name;
     const row = { id: m.id, movement: m.id, at: m.created_at, day: dayOf(m.created_at), apps: [app], spending: null, counted: false, check: false, status: '' };
     if (m.gap && !m.gap_spending) {
       rows.push({ ...row, id: `gap-${m.id}`, movement: null, type: m.gap > 0 ? 'in' : 'out', amount: Math.abs(m.gap), name: 'Missing', status: 'No notification arrived', check: true });
+    }
+    if (m.cash) {
+      rows.push({ ...row, type: 'transfer', amount: m.amount, name: 'Cash withdrawal', status: 'Now in your pocket' });
+      continue;
     }
     if (m.state === 'transfer') {
       const other = all.get(m.twin);
@@ -129,7 +164,9 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
       continue;
     }
     if (m.incoming) {
-      rows.push({ ...row, type: 'in', amount: m.amount, name: m.note || app, counted: true });
+      // What friends pay back is not income.
+      const back = m.paid_back ?? 0;
+      rows.push({ ...row, type: 'in', amount: m.amount - back, back, name: m.note || app, counted: m.amount > back, status: back ? `${formatMoney(back)} paid back for ${m.paid_for || 'a bill'}` : '' });
       continue;
     }
     // Two apps announced the same payment, so it is listed once.
@@ -139,18 +176,18 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
       continue;
     }
     const s = m.spending;
-    const status = s ? (s.amount === m.amount ? '' : `${app} says ${formatMoney(m.amount)}`)
+    const status = s ? (paidOf(s) === m.amount ? '' : `${app} says ${formatMoney(m.amount)}`)
       : m.state === 'asked' ? 'Answer in Telegram'
       : m.state === 'skipped' ? 'Not counted, as you answered' : 'Removed from your spending';
     // It keeps the day the person chose for it.
-    const full = { ...row, day: s?.spent_on ?? row.day, type: 'out', amount: s?.amount ?? m.amount, name: s?.shop || s?.note || m.note || app, spending: s, counted: Boolean(s), status, check: s ? s.amount !== m.amount : m.state === 'asked' };
+    const full = { ...row, day: s?.spent_on ?? row.day, type: 'out', amount: s?.amount ?? m.amount, name: s?.shop || s?.note || m.note || app, spending: s, counted: Boolean(s), status, check: s ? paidOf(s) !== m.amount : m.state === 'asked' };
     rows.push(full);
     byId.set(m.id, full);
     if (s) bySpending.set(s.id, full);
   }
   const answered = new Set(movements.flatMap((m) => [m.twin, m.gap_spending]));
   // The same amount, logged by hand soon after its notification was saved.
-  const repeated = (s) => !answered.has(s.id) && movements.some((m) => m.state === 'saved' && !m.twin && m.spending && m.amount === s.amount && dayOf(m.created_at) === s.spent_on
+  const repeated = (s) => !answered.has(s.id) && movements.some((m) => m.state === 'saved' && !m.twin && m.spending && m.amount === paidOf(s) && dayOf(m.created_at) === s.spent_on
     && new Date(s.created_at) > new Date(m.created_at) && new Date(s.created_at) - new Date(m.created_at) < 2 * 3600e3);
   for (const s of spendings) {
     if (bySpending.has(s.id)) continue;
@@ -161,7 +198,10 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
   const order = new Map(rows.map((r, i) => [r, i]));
   rows.sort((a, b) => (a.day === b.day ? (a.apps.length && b.apps.length ? order.get(b) - order.get(a) : a.at < b.at ? 1 : -1) : a.day < b.day ? 1 : -1));
   for (const r of rows) {
-    if (r.spending && isAside(r.spending)) Object.assign(r, { counted: false, aside: true, status: r.status || 'Set aside' });
+    const s = r.spending;
+    if (s && isAside(s)) Object.assign(r, { counted: false, aside: true, status: r.status || 'Set aside' });
+    if (s?.owed && !r.status) r.status = `Your share of ${formatMoney(paidOf(s))}`;
+    r.todo = r.check ? r.status : s && !s.label_id ? 'Needs a label' : s?.guessed ? 'Is this label right?' : '';
   }
   const total = (type) => rows.filter((r) => r.type === type && r.counted).reduce((sum, r) => sum + r.amount, 0);
   return { rows, in: total('in'), out: total('out') };
