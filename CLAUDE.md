@@ -28,7 +28,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
 - Deleting a label or a wallet never deletes spending.
 - Images are read on the device and never uploaded.
-- The text of a phone notification is read and then dropped. It is never stored or written to the logs.
+- The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Login codes are never shown.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
 - Text goes on the page through `h()` in `ui.js`, never as HTML.

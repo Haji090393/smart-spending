@@ -35,7 +35,7 @@ There is no bundler. `npm run build` copies the library files into `public/vendo
 
 ### Payments from iPhone notifications
 
-Send `/auto` to the bot for the steps. A shortcut on the phone (iOS 27 or later) sends the notifications of the chosen apps to `/telegram/payment` with a private key. `public/js/payments.js` reads them with fixed rules, and `log_payment` in the database saves each payment once, even when a bank and Grab both announce it. The text itself is not stored.
+Send `/auto` to the bot for the steps. A shortcut on the phone (iOS 27 or later) sends the notifications of the chosen apps to `/telegram/payment` with a private key. `public/js/payments.js` reads them with fixed rules, and `log_payment` in the database saves each payment once, even when a bank and Grab both announce it. The bot shows every notification it receives, without login codes and full account numbers. The text itself is not stored in the database.
 
 ## Libraries
 

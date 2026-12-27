@@ -8,7 +8,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boughtSupplies, crossedLimits, eveningMessage, scopes, weekMessage } from '../../../public/js/alerts.js';
 import { addDays, monthStart } from '../../../public/js/dates.js';
 import { formatMoney, parseQuick } from '../../../public/js/money.js';
-import { appOf, readPayment } from '../../../public/js/payments.js';
+import { appOf, readPayment, showNotification } from '../../../public/js/payments.js';
 import { limitsOf, placeFor, scopeOf } from '../../../public/js/plan.js';
 import { byLabel, sum } from '../../../public/js/report.js';
 
@@ -48,6 +48,16 @@ async function telegram(method: string, body: unknown) {
 }
 const say = (chat_id: number, text: string, buttons?: unknown[][]) =>
   telegram('sendMessage', { chat_id, text, link_preview_options: { is_disabled: true }, ...(buttons && { reply_markup: { inline_keyboard: buttons } }) });
+
+// Tries again when Telegram is busy or can't be reached.
+async function sayAgain(chat: number, text: string, buttons?: unknown[][]) {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await say(chat, text, buttons).catch((error) => ({ ok: false, error_code: 0, description: String(error?.name) }));
+    // Any other refusal, such as a blocked bot, would be the same next time.
+    if (result.ok || attempt === 3 || (result.error_code && result.error_code !== 429 && result.error_code < 500)) return result;
+    await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+  }
+}
 
 // deno-lint-ignore no-explicit-any
 async function ask(query: any): Promise<any> {
@@ -144,7 +154,7 @@ async function log(chat: number, user: string, messageId: number, text: string) 
 // Tells the person what was saved, with the limits it crossed and the supplies
 // it bought. Returns the id of the message.
 // deno-lint-ignore no-explicit-any
-async function confirm(chat: number, user: string, row: any, { month, data, settings, supplies }: any): Promise<number | undefined> {
+async function confirm(chat: number, user: string, row: any, { month, data, settings, supplies }: any, original = ''): Promise<number | undefined> {
   const scope = scopeOf(data, row.objective_id);
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
   const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? place(data, label) : `${data.objectives.length > 1 ? `${scope.name} · ` : ''}No label yet`];
@@ -153,7 +163,8 @@ async function confirm(chat: number, user: string, row: any, { month, data, sett
     await ask(db.from('supplies').update({ last_bought: day }).eq('id', supply.id).eq('user_id', user));
     lines.push(`🧺 ${supply.name} marked as bought.`);
   }
-  const sent = await say(chat, lines.join('\n'), label ? savedButtons(row.id) : [...labelButtons(row.id, data, scope), ...savedButtons(row.id).map((b) => b.slice(1))]);
+  if (original) lines.push('', original);
+  const sent = await sayAgain(chat, lines.join('\n'), label ? savedButtons(row.id) : [...labelButtons(row.id, data, scope), ...savedButtons(row.id).map((b) => b.slice(1))]);
   return sent.result?.message_id;
 }
 
@@ -179,7 +190,7 @@ async function connectPhone(chat: number, user: string) {
 
 I'll write here when the first notification arrives.
 
-Every notification from the apps you choose is sent to Smart Spending. Only the amount and a short description are kept. Login codes, offers and money coming in are not saved as spending.
+Every notification from the apps you choose is sent to Smart Spending. I show each one here, without login codes and full account numbers. Smart Spending keeps only the amount and a short description. Money coming in and offers are not saved as spending.
 
 Keep the key private. Send /auto again for a new key, or /auto_off to stop.`, [
     [{ text: 'Copy the address', copy_text: { text: address } }],
@@ -194,14 +205,14 @@ async function payment(body: any) {
   if (!found) return Response.json({ ok: false, problem: 'Unknown key' }, { status: 401 });
   const user: string = found.user_id;
   const chat = (await ask(mine('telegram_accounts', user, 'chat_id').maybeSingle()))?.chat_id;
-  const tell = (text: string, buttons?: unknown[][]) => (chat ? say(chat, text, buttons) : undefined);
+  const tell = (text: string, buttons?: unknown[][]) => (chat ? sayAgain(chat, text, buttons) : undefined);
   await ask(db.from('payment_keys').update({ used_at: new Date().toISOString() }).eq('user_id', user));
   if (!found.used_at) await tell("📱 Your iPhone is connected. Payments from its notifications will show up here.");
   try {
     await savePayment(user, chat, body, tell);
   } catch (error) {
     console.error('payment', error);
-    await tell(`A notification from ${appOf(body.app).name} could not be saved. If you paid something, send it like “45k lunch”.`);
+    await tell(`${appOf(body.app).name} sent this, but I could not save it. If you paid something, send it like “45k lunch”.\n\n${showNotification(body)}`);
     return Response.json({ ok: false, problem: 'Not saved' }, { status: 500 });
   }
   return Response.json({ ok: true });
@@ -216,9 +227,14 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
     return;
   }
   const read = readPayment(notification);
-  if (read.kind === 'ignore') return;
+  // Every notification is shown, so the person can see that none is missing.
+  const original = showNotification(notification);
+  if (read.kind === 'ignore') {
+    await tell(`${read.app.name} sent this. Nothing was saved.\n\n${original}`);
+    return;
+  }
   if (read.kind === 'unsure') {
-    await tell(`${read.app.name} sent a notification with an amount that I can't read. If you paid something, send it like “45k lunch”.`);
+    await tell(`${read.app.name} sent a notification with an amount that I can't read. If you paid something, send it like “45k lunch”.\n\n${original}`);
     return;
   }
   const today = vietnamDay(new Date());
@@ -232,9 +248,11 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
   }));
   const amount = formatMoney(read.amount);
 
+  if (saved.result === 'in' && !saved.twin) await tell(`${amount} came into ${read.app.name}. It is not counted as spending.\n\n${original}`);
   if (saved.result === 'in' && saved.twin) {
-    await tell(`${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.`, [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }]]);
+    await tell(`${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.\n\n${original}`, [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }]]);
   }
+  if (saved.result === 'same') await tell(`${amount} from ${read.app.name} was already shown, so it is counted once.\n\n${original}`);
   if (saved.result === 'same' && saved.changed && chat && saved.message_id) await redraw(chat, user, saved.message_id, saved.twin, all.data);
   if (saved.result === 'asked') {
     const other = saved.app ? appOf(saved.app).name : '';
@@ -245,10 +263,10 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
       typed: 'You logged the same amount a short while ago. Is this another payment?',
       top_up: 'This looks like money moved to your e-wallet. Is it a spending?',
     } as any)[saved.reason];
-    await tell(`${amount} · ${read.note}, from ${read.app.name}\n${why}`, [[{ text: 'Yes, save it', callback_data: `add:${saved.id}` }, { text: 'No', callback_data: `skip:${saved.id}` }]]);
+    await tell(`${amount} · ${read.note}, from ${read.app.name}\n${why}\n\n${original}`, [[{ text: 'Yes, save it', callback_data: `add:${saved.id}` }, { text: 'No', callback_data: `skip:${saved.id}` }]]);
   }
   if (saved.result === 'saved' && chat) {
-    const message_id = await confirm(chat, user, { ...row, id: saved.id }, all);
+    const message_id = await confirm(chat, user, { ...row, id: saved.id }, all, original);
     if (!message_id) return;
     await ask(db.from('payments').update({ message_id }).eq('id', saved.id).eq('user_id', user));
     // Another app may have described it better while the message was on its way.

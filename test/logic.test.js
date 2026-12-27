@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
 import { learnedLabel, suggestLabel } from '../public/js/labels.js';
 import { TEMPLATES, limitsOf, monthOf, placeFor, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
-import { readPayment } from '../public/js/payments.js';
+import { readPayment, showNotification } from '../public/js/payments.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
 import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
@@ -255,4 +255,10 @@ test('payment notifications: spending, money in, holds and offers', () => {
   assert.deepEqual(read('MSB', 'MSB', 'TK 0123xxx789 -45,000VND luc 12:05. So du 2,350,000VND. ND: tra tien an').slice(0, 3), ['out', 45000, 'tra tien an']);
   assert.equal(kind('Be', 'Chuyến đi hoàn tất', 'Tổng cộng 52.000đ'), 'unsure');
   assert.equal(readPayment({ app: 'Techcombank', title: '- VND 300,000', text: 'Số dư: VND 1,000\nNAP TIEN VAO VI MOMO' }).topUp, true);
+});
+
+test('a shown notification hides login codes and full account numbers', () => {
+  const text = 'Tài khoản: 19000000001234\nSố dư: VND 2,350,000\nTHANH TOAN 400000...1111 NGAY 26/12/2026';
+  assert.equal(showNotification({ title: '+ VND 388', text }), '+ VND 388\nTài khoản: …1234\nSố dư: VND 2,350,000\nTHANH TOAN 400000...1111 NGAY 26/12/2026');
+  assert.doesNotMatch(showNotification({ title: 'Techcombank', text: 'Mã OTP của bạn là 123456' }), /\d/);
 });

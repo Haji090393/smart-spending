@@ -41,6 +41,14 @@ function description(lines) {
   return text.replace(/[\p{L}\p{N}]*\d[\d.*x/:-]{5,}[\p{L}\p{N}]*/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s\-.]+|[\s\-.]+$/g, '').slice(0, 120);
 }
 
+// The notification as shown to the person in Telegram. Login codes are left
+// out, and account and phone numbers keep only their last 4 digits.
+export function showNotification({ title, subtitle, text }) {
+  const all = [title, subtitle, text].map((part) => String(part ?? '').trim()).filter(Boolean).join('\n');
+  if (CODE.test(plain(all))) return '(It has a login code or password, so its text is hidden.)';
+  return all.replace(/\d{4,}(?=\d{4}(?!\d))/g, '…').slice(0, 800);
+}
+
 // Returns { kind, app, amount, note, names, topUp }. kind is 'out' (money
 // spent), 'in' (money received), 'unsure' (looks like a payment, but can't be
 // read) or 'ignore'. names lists the apps that the text says were paid.
