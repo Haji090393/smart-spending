@@ -1,17 +1,19 @@
 // The Budget screen: objectives, their wallets, and the labels inside.
 import * as db from './db.js';
-import { addMonths, daysBetween, formatDay, monthStart, today } from './dates.js';
-import { formatMoney } from './money.js';
-import { KINDS, inWallet, monthOf, spentOf, stateOf, targetPlan } from './plan.js';
-import { limitState, sum } from './report.js';
+import { addDays, addMonths, daysBetween, formatDay, monthStart, today } from './dates.js';
+import { pictureOf } from './icons.js';
+import { formatMoney, parseAmount } from './money.js';
+import { KINDS, budgetAt, budgetDue, budgetRow, inWallet, labelHas, monthOf, scopeOf, spentOf, stateOf, targetPlan } from './plan.js';
+import { byLabel, limitState, sum } from './report.js';
 import { beginSetup } from './setup.js';
-import { amountInput, app, confirmDelete, loadLists, needAmount, objectiveTabs, optionalAmount, refresh, scope, state, totalSaved } from './state.js';
-import { big, busy, closeSheet, field, form, h, icon, ruled, section, sheet, toast } from './ui.js';
+import { amountInput, app, confirmDelete, labelName, labelTile, loadLists, needAmount, objectiveTabs, optionalAmount, refresh, saveBudget, scope, state, totalSaved } from './state.js';
+import { big, busy, closeSheet, field, form, h, icon, meter, ruled, section, sheet, tile, toast } from './ui.js';
 
 const plainMoney = (n) => formatMoney(n).slice(0, -1);
 const openWallet = (id) => { state.wallet = id; app.render(); window.scrollTo(0, 0); };
 
 export function budgetView(addToLabel) {
+  if (state.plan) return planView();
   const wallet = state.wallets.find((w) => w.id === state.wallet);
   if (wallet) return walletView(wallet, addToLabel);
   const s = scope();
@@ -22,11 +24,14 @@ export function budgetView(addToLabel) {
   const save = s.wallets.filter((w) => w.kind === 'save');
   const unset = !s.wallets.some((w) => w.monthly_amount !== null);
   return [
+    h('h1', {}, 'Budget'),
     objectiveTabs((kind) => beginSetup('objective', kind)),
-    h('p', { class: 'lead' }, m.left === null ? `Spent in ${monthName()}` : m.left < 0 ? `Over budget in ${monthName()}` : `Left to spend in ${monthName()}`),
-    big(formatMoney(m.left === null ? m.spent : Math.abs(m.left)), 'h1'),
+    budgetCard(),
+    h('section', { class: 'hero' }, h('p', { class: 'lead' }, m.left === null ? `Spent in ${monthName()}` : m.left < 0 ? `Over budget in ${monthName()}` : `Left to spend in ${monthName()}`),
+    big(formatMoney(m.left === null ? m.spent : Math.abs(m.left))),
+      m.planned !== null && meter(m.spent, m.planned, `${objective.kind} ${m.left < 0 ? 'over' : ''}`, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}`),
     m.planned !== null && h('p', { class: 'soft' }, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}. ${days === 0 ? 'Last day.' : `${days} ${days === 1 ? 'day' : 'days'} to go.`}`),
-    h('p', {}, 'Weekly goal: ', h('b', { class: 'number' }, objective.weekly_goal === null ? 'not set' : formatMoney(objective.weekly_goal))),
+    h('p', {}, 'Weekly goal: ', h('b', { class: 'number' }, objective.weekly_goal === null ? 'not set' : formatMoney(objective.weekly_goal)))),
     m.unassigned < 0 && h('p', { class: 'notice' }, `Your wallets add up to ${formatMoney(-m.unassigned)} more than your monthly amount.`),
     m.unassigned > 0 && !unset && h('p', { class: 'soft' }, `${formatMoney(m.unassigned)} is not in a wallet yet.`),
     objective.id && h('button', { type: 'button', class: 'link', onclick: () => objectiveSheet(objective) }, objective.monthly_amount === null ? 'Set a monthly amount' : 'Change amounts'),
@@ -46,7 +51,7 @@ const monthName = (day = monthStart(today())) => formatDay(day, { month: 'long' 
 function walletRow(s, w) {
   const used = sum(inWallet(s, w, state.thisMonth));
   const amount = w.monthly_amount;
-  const base = { name: w.name, onclick: () => openWallet(w.id) };
+  const base = { lead: tile(pictureOf(w.name)), name: w.name, onclick: () => openWallet(w.id) };
   if (w.kind === 'save') {
     const right = amount === null ? formatMoney(used) : used >= amount ? 'Done' : `${formatMoney(amount - used)} to go`;
     return ruled({ ...base, right, sub: amount === null ? 'No amount set' : `${plainMoney(used)} of ${plainMoney(amount)}`, bar: amount !== null && [used, amount] });
@@ -60,14 +65,15 @@ function walletRow(s, w) {
 }
 
 function labelRow(s, l) {
-  const limit = { limit: l.monthly_limit, ids: new Set([l.id]), paid: l.fixed };
+  const limit = { limit: l.monthly_limit, has: labelHas(s, l), paid: l.fixed };
   const used = spentOf(limit, state.thisMonth);
   const over = stateOf(limit, used) === 'over';
   const saving = state.wallets.find((w) => w.id === l.wallet_id)?.kind === 'save';
   const note = l.fixed ? 'Fixed cost, outside the weekly goal' : '';
-  if (l.monthly_limit === null) return ruled({ name: l.name, sub: note || (saving ? 'Set aside this month' : 'Spent, no limit'), right: formatMoney(used), onclick: () => labelSheet(l) });
+  const lead = labelTile(l.id);
+  if (l.monthly_limit === null) return ruled({ lead, name: l.name, sub: note || (saving ? 'Set aside this month' : 'Spent, no limit'), right: formatMoney(used), onclick: () => labelSheet(l) });
   return ruled({
-    name: l.name, state: over && !saving ? 'over' : '', bar: [used, l.monthly_limit], onclick: () => labelSheet(l),
+    lead, name: l.name, state: over && !saving ? 'over' : '', bar: [used, l.monthly_limit], onclick: () => labelSheet(l),
     sub: `${l.fixed ? 'Fixed cost, ' : ''}${plainMoney(used)} of ${plainMoney(l.monthly_limit)}`,
     right: saving ? (used >= l.monthly_limit ? 'Done' : `${formatMoney(l.monthly_limit - used)} to go`)
       : over ? `Over by ${formatMoney(used - l.monthly_limit)}` : l.fixed && used >= l.monthly_limit ? 'Paid' : formatMoney(l.monthly_limit - used),
@@ -85,13 +91,13 @@ function walletView(w, addToLabel) {
     h('button', { type: 'button', class: 'back', onclick: () => openWallet(null) }, icon('back'), `${s.name} budget`),
     h('h1', {}, w.name),
     save && targets.length ? targets.map((l) => targetBlock(l, w)) : [
-      h('p', { class: 'lead' }, save ? `Set aside in ${monthName()}` : left === null ? `Spent in ${monthName()}` : left < 0 ? 'Over the limit by' : 'Left to spend'),
+      h('section', { class: 'hero' }, h('p', { class: 'lead' }, save ? `Set aside in ${monthName()}` : left === null ? `Spent in ${monthName()}` : left < 0 ? 'Over the limit by' : 'Left to spend'),
       big(formatMoney(save || left === null ? used : Math.abs(left))),
-      w.monthly_amount !== null && h('p', { class: 'soft' }, save ? `of ${formatMoney(w.monthly_amount)} this month` : `Spent ${formatMoney(used)} of ${formatMoney(w.monthly_amount)}`),
+      w.monthly_amount !== null && h('p', { class: 'soft' }, save ? `of ${formatMoney(w.monthly_amount)} this month` : `Spent ${formatMoney(used)} of ${formatMoney(w.monthly_amount)}`)),
     ],
     section(save ? 'This month' : 'Labels', save ? 'Set aside' : 'Left'),
     save && w.monthly_amount !== null && targets.length > 0 && h('ul', { class: 'list' }, ruled({ name: 'All of this wallet', sub: `${plainMoney(used)} of ${plainMoney(w.monthly_amount)}`, right: used >= w.monthly_amount ? 'Done' : `${formatMoney(left)} to go`, bar: [used, w.monthly_amount] })),
-    labels.length ? h('ul', { class: 'list' }, labels.map((l) => labelRow(s, l))) : h('p', { class: 'empty' }, 'No labels in this wallet yet.'),
+    labels.length ? h('ul', { class: 'list' }, labels.map((l) => labelRow(s, l)), forOthers(s, w)) : h('p', { class: 'empty' }, 'No labels in this wallet yet.'),
     save && h('p', { class: 'soft' }, 'Money you set aside doesn’t count as spending or use up your weekly goal.'),
     save && labels.length > 0 && h('button', { type: 'button', class: 'main wide', onclick: () => addToLabel((targets[0] ?? labels[0]).id) }, h('span', {}, 'Add money set aside'), icon('arrow')),
     h('div', { class: 'row' },
@@ -109,12 +115,125 @@ function targetBlock(l, w) {
   const saved = totalSaved(l);
   const rate = l.monthly_limit ?? w.monthly_amount ?? 0;
   const plan = targetPlan({ target: l.target_amount, saved, rate, today: today() });
-  return h('section', { class: 'target' },
+  return h('section', { class: 'hero target' },
     h('p', { class: 'lead' }, l.name), big(formatMoney(saved)), h('p', { class: 'soft' }, `of a ${formatMoney(l.target_amount)} target`),
     plan.blocks && plan.blocks <= 24 ? blocks(plan.blocks, Math.floor((saved / l.target_amount) * plan.blocks)) : h('div', { class: 'thick' }, ruledBar(saved, l.target_amount, l.name)),
     h('p', {}, plan.left === 0 ? 'You have reached this target.' : plan.by ? `At ${formatMoney(rate)} a month, you get there in ${formatDay(plan.by, { month: 'long', year: 'numeric' })}.` : 'Give this wallet a monthly amount to see when you get there.'));
 }
 const ruledBar = (value, max, name) => ruled({ name: 'Saved', right: `${Math.floor((value / max) * 100)}%`, bar: [value, max], sub: name });
+
+// What was paid for other people is in Giving, next to its own labels.
+function forOthers(s, w) {
+  const rows = w === s.giving ? state.thisMonth.filter(s.isGiven) : [];
+  return rows.length > 0 && ruled({ lead: tile('heart'), name: 'Paid for other people', right: formatMoney(sum(rows)), sub: byLabel(rows).map(({ id }) => labelName(id)).join(', ') });
+}
+
+// ---------- The budget of a new month ----------
+
+// Shown from the last day of a month until the next one has a budget.
+export function budgetCard() {
+  const due = budgetDue(state, state.budgets, today());
+  const next = monthName(due?.month ?? addMonths(today(), 1));
+  if (!due) {
+    // On the last day, an answer can still be changed before the month starts.
+    const { objective } = scope();
+    return addDays(today(), 1) === addMonths(today(), 1) && objective.monthly_amount !== null
+      && h('button', { type: 'button', class: 'link', onclick: (e) => busy(e.currentTarget, () => openPlan(addMonths(today(), 1), objective.id)) }, `Change ${next}’s budget`);
+  }
+  return h('section', { class: 'notice due' },
+    h('div', {}, h('b', {}, due.day === 0 ? `${next} starts tomorrow` : `${next} has no budget yet`), h('p', { class: 'soft' }, due.day === 0 ? 'What is your budget?' : `${monthName(addMonths(due.month, -1))}’s budget goes on until you choose.`)),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'main grow', onclick: (e) => busy(e.currentTarget, () => openPlan(due.month)) }, 'Set budget'),
+      h('button', { type: 'button', class: 'grow', onclick: (e) => busy(e.currentTarget, () => keepBudget(due)) }, 'Keep the same')));
+}
+
+async function keepBudget({ month, objectives }) {
+  const data = budgetAt(state, state.budgets, month);
+  await db.upsert('month_budgets', objectives.map((o) => budgetRow(data, o.id, month)));
+  await loadLists();
+  app.render();
+  toast(`${monthName(month)} has the same budget as ${monthName(addMonths(month, -1))}.`);
+}
+
+// Starts from the amounts that would go on. With no objective named, the first
+// one that is still open.
+export async function openPlan(month, id) {
+  const objective = id ?? budgetDue(state, state.budgets, today())?.objectives[0].id;
+  if (!objective) return;
+  const last = addMonths(month, -1);
+  const rows = await db.spendingsBetween(last, addDays(month, -1));
+  const s = scopeOf(budgetAt(state, state.budgets, month), objective);
+  app.go('budget');
+  state.plan = { month, objective, rows, last, total: s.objective.monthly_amount, goal: s.objective.weekly_goal, amounts: Object.fromEntries(s.wallets.map((w) => [w.id, w.monthly_amount])) };
+  app.render();
+}
+
+function planView() {
+  const { plan } = state;
+  const s = scopeOf(budgetAt(state, state.budgets, plan.last), plan.objective);
+  const next = monthName(plan.month);
+  const last = formatDay(plan.last, { month: 'short' });
+  const money = (n) => (n === null ? '' : n.toLocaleString('vi-VN'));
+  const step = [10000, 50000, 100000, 500000, 1000000].findLast((n) => n <= Math.max(10000, (plan.total ?? 0) / 100));
+  const added = (kind) => s.wallets.filter((w) => !kind || w.kind === kind).reduce((n, w) => n + (plan.amounts[w.id] ?? 0), 0);
+  const word = h('span', {});
+  const rest = h('b', {});
+  const sides = { spend: h('span', {}), save: h('span', {}) };
+  const sums = () => {
+    const left = (plan.total ?? 0) - added();
+    word.textContent = left < 0 ? 'Too much by' : 'Not in a wallet';
+    rest.textContent = formatMoney(Math.abs(left));
+    rest.className = `number figure ${left < 0 ? 'over' : ''}`;
+    for (const kind of ['spend', 'save']) sides[kind].textContent = formatMoney(added(kind));
+  };
+  const typed = (input, set) => {
+    input.addEventListener('input', () => { set(input.value.trim() === '' ? null : parseAmount(input.value) ?? 0); sums(); });
+    return input;
+  };
+  const total = typed(h('input', { class: 'large', value: money(plan.total), 'aria-label': `To use in ${next}`, inputMode: 'numeric', autocomplete: 'off', required: true }), (n) => { plan.total = n; });
+  total.addEventListener('blur', () => { total.value = money(plan.total); });
+  const goal = typed(h('input', { value: money(plan.goal), placeholder: 'No goal', inputMode: 'numeric', autocomplete: 'off' }), (n) => { plan.goal = n || null; });
+  goal.addEventListener('blur', () => { goal.value = money(plan.goal); });
+  const row = (w) => {
+    const used = sum(inWallet(s, w, plan.rows));
+    const over = w.kind === 'spend' && w.monthly_amount !== null && used > w.monthly_amount;
+    const detail = w.kind === 'spend' ? `${plainMoney(used)} in ${last}` : `${plainMoney(used)} set aside in ${last}`;
+    const input = typed(h('input', { value: money(plan.amounts[w.id]), placeholder: 'None', 'aria-label': `${w.name}, in ${next}`, inputMode: 'numeric', autocomplete: 'off' }), (n) => { plan.amounts[w.id] = n; });
+    const show = () => { input.value = money(plan.amounts[w.id]); sums(); };
+    input.addEventListener('blur', show);
+    const by = (n) => () => { plan.amounts[w.id] = Math.max(0, (plan.amounts[w.id] ?? 0) + n); show(); };
+    return h('li', { class: 'planned' }, tile(pictureOf(w.name)), h('div', { class: 'grow' },
+      h('div', { class: 'between' }, h('b', {}, w.name), h('small', {}, detail, over && h('span', { class: 'pill' }, 'Over'))),
+      h('div', { class: 'stepper' }, h('button', { type: 'button', class: 'step', 'aria-label': `Less for ${w.name}`, onclick: by(-step) }, '−'), input,
+        h('button', { type: 'button', class: 'step', 'aria-label': `More for ${w.name}`, onclick: by(step) }, '+'))));
+  };
+  const group = (kind, title) => { const list = s.wallets.filter((w) => w.kind === kind); return list.length > 0 && [h('div', { class: 'section' }, h('h2', {}, title), sides[kind]), h('ul', { class: 'list' }, list.map(row))]; };
+  sums();
+  const several = state.objectives.length > 1;
+  return [
+    h('button', { type: 'button', class: 'back', onclick: () => { state.plan = null; app.render(); } }, icon('back'), 'Budget'),
+    h('h1', {}, `${next} budget${several ? `, ${s.name}` : ''}`),
+    h('p', { class: 'soft' }, `Filled in from ${monthName(plan.last)}. Change what you want, or keep it as it is.`),
+    form({ class: 'plan' }, async () => {
+      if (!plan.total) throw new Error('Please enter an amount for the month, such as 20tr.');
+      const left = plan.total - added();
+      if (left < 0) throw new Error(`Take ${formatMoney(-left)} off your wallets first.`);
+      const { month } = plan;
+      await saveBudget(plan.objective, { monthly_amount: plan.total, weekly_goal: plan.goal, wallets: plan.amounts }, month);
+      state.plan = null;
+      const more = budgetDue(state, state.budgets, today());
+      if (more?.month === month) await openPlan(month, more.objectives[0].id);
+      else app.render();
+      window.scrollTo(0, 0);
+      toast(`${next}’s budget is set${several ? ` for ${s.name}` : ''}.`);
+    },
+    h('label', { class: 'hero' }, h('span', { class: 'lead' }, `To use in ${next}`), total),
+    group('spend', 'To spend'), group('save', 'To set aside'),
+    h('p', { class: 'between total', 'aria-live': 'polite' }, word, rest),
+    field('Weekly spending goal', goal, h('span', { class: 'hint' }, 'Without fixed costs and money you set aside.')),
+    h('button', { type: 'submit', class: 'main wide' }, h('span', {}, `Use this for ${next}`), icon('arrow'))),
+  ];
+}
 
 // ---------- Editing ----------
 
@@ -122,7 +241,7 @@ function objectiveSheet(o) {
   const amount = amountInput(o.monthly_amount, { name: 'budget', placeholder: '20tr' });
   const goal = amountInput(o.weekly_goal, { name: 'goal', placeholder: '2tr' });
   sheet(`${KINDS[o.kind].name} amounts`, form({}, async (f) => {
-    Object.assign(state.objectives.find((x) => x.id === o.id), await db.update('objectives', o.id, { monthly_amount: optionalAmount(f.budget.value), weekly_goal: optionalAmount(f.goal.value) }));
+    await saveBudget(o.id, { monthly_amount: optionalAmount(f.budget.value), weekly_goal: optionalAmount(f.goal.value) });
     closeSheet();
     app.render();
     toast('Saved.');
@@ -146,9 +265,13 @@ function walletSheet(w) {
   const kind = h('select', { name: 'kind' }, h('option', { value: 'spend' }, 'Money to spend'), h('option', { value: 'save' }, 'Money to set aside'));
   kind.value = w?.kind ?? 'spend';
   sheet(w ? 'Edit wallet' : 'Add a wallet', form({}, async (f) => {
-    const values = { name: f.title.value.trim(), kind: kind.value, monthly_amount: optionalAmount(f.limit.value) };
-    if (w) Object.assign(w, await db.update('wallets', w.id, values));
-    else state.wallets.push(...await db.insert('wallets', [{ ...values, objective_id: s.objective.id, position: 1 + Math.max(0, ...s.wallets.map((x) => x.position)) }]));
+    const values = { name: f.title.value.trim(), kind: kind.value };
+    const monthly_amount = optionalAmount(f.limit.value);
+    if (w) {
+      await db.update('wallets', w.id, values);
+      if (monthly_amount === w.monthly_amount) await loadLists();
+      else await saveBudget(w.objective_id, { wallets: { [w.id]: monthly_amount } });
+    } else state.wallets.push(...await db.insert('wallets', [{ ...values, monthly_amount, objective_id: s.objective.id, position: 1 + Math.max(0, ...s.wallets.map((x) => x.position)) }]));
     closeSheet();
     app.render();
     toast('Saved.');

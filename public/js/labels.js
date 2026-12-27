@@ -4,18 +4,22 @@ import { plain } from './money.js';
 // (detergent) beats "nuoc". Where a row names several labels, the first one
 // the person has is used.
 const WORDS = {
-  'Food & drink|Eating out|Meals|Groceries': 'an sang,an trua,an toi,com,pho,bun,banh mi,tra sua,ca phe,cafe,coffee,cf,highlands,phuc long,starbucks,kfc,lotteria,pizza,lunch,breakfast,dinner,tea,food,restaurant,nha hang,quan an,shopeefood,grabfood,nhau,bia,beer,snack,tiep khach',
-  'Groceries|Food & drink': 'gao,rau,thit,ca,trung,sua,trai cay,dau an,nuoc mam,mi goi,duong,muoi,sieu thi,winmart,vinmart,bach hoa xanh,bhx,co op,coopmart,big c,go!,lotte mart,aeon,mega market,groceries,grocery,market,cho,rice,eggs,milk,vegetables,fruit,meat',
-  'Laundry & home': 'nuoc giat,bot giat,nuoc xa,nuoc rua chen,nuoc lau san,giat ui,giat la,laundry,detergent,giay ve sinh,khan giay,tui rac,dau goi,sua tam,kem danh rang,toilet paper,shampoo,soap,cleaning',
-  'Rent|Bills': 'tien nha,tien tro,thue nha,rent',
-  Bills: 'tien dien,dien luc,evn,tien nuoc,cap nuoc,internet,wifi,fpt,vnpt,viettel,mobifone,vinaphone,nap dien thoai,electricity,water bill,phone bill,bill,hoa don dien,netflix,spotify',
-  'Transport|Shipping': 'grab,be,xanh sm,gojek,taxi,xe om,xang,petrolimex,petrol,gas,gui xe,parking,xe buyt,bus,ve xe,metro,sua xe',
+  'Eating out|Food & drink|Meals|Groceries': 'an sang,an trua,an toi,an uong,com,com tam,pho,bun,banh mi,lau,nuong,bbq,buffet,kfc,lotteria,jollibee,mcdonald,pizza,lunch,breakfast,dinner,food,restaurant,nha hang,quan an,shopeefood,grabfood,befood,snack,tiep khach',
+  'Cafés & bars|Eating out|Food & drink|Meals|Groceries': 'tra sua,tra da,ca phe,cafe,coffee,cf,highlands,phuc long,starbucks,katinat,the coffee house,cong ca phe,tea,bar,wine,wine bar,pub,cocktail,nhau,bia,beer',
+  'Groceries|Food & drink': 'gao,rau,thit,ca,trung,sua,trai cay,dau an,nuoc mam,mi goi,duong,muoi,sieu thi,winmart,vinmart,bach hoa xanh,bhx,co op,coopmart,co opmart,big c,go!,lotte mart,aeon,mega market,groceries,grocery,market,di cho,rice,eggs,milk,vegetables,fruit,meat',
+  'Home supplies|Laundry & home': 'nuoc giat,bot giat,nuoc xa,nuoc rua chen,nuoc lau san,giat ui,giat la,laundry,detergent,giay ve sinh,khan giay,tui rac,dau goi,sua tam,kem danh rang,toilet paper,shampoo,soap,cleaning',
+  'Rent|Home bills|Bills': 'tien nha,tien tro,thue nha,rent',
+  'Home bills|Bills': 'tien dien,dien luc,evn,tien nuoc,cap nuoc,internet,wifi,fpt,vnpt,electricity,electricity bill,water bill,bill,hoa don dien',
+  'Phone|Home bills|Bills': 'viettel,mobifone,vinaphone,vietnamobile,nap dien thoai,tien dien thoai,cuoc dien thoai,the cao,phone bill,phone',
+  'Subscriptions|Software|Home bills|Bills': 'icloud,google one,google photos,gg photos,google photo,gg photo,chatgpt,openai,claude,claudeai,claude ai,anthropic,netflix,spotify,youtube premium,apple com bill,subscription,subscriptions',
+  'Transport|Shipping': 'grab,be,xanh sm,xanhsm,green sm,greensm,gojek,taxi,xe om,xang,petrolimex,petrol,gas,gui xe,parking,xe buyt,bus,ve xe,metro,sua xe',
   'Travel|Transport|Fun': 've tau,ve may bay,flight,train ticket',
   'Travel|Outings|Fun': 'du lich,khach san,travel,hotel,booking',
-  'Medicine|Health': 'thuoc,nha thuoc,pharmacity,long chau,an khang,pharmacy,medicine',
-  'Check-ups|Health': 'benh vien,phong kham,kham,nha khoa,hospital,doctor,dentist',
-  'Gym|Health': 'gym,yoga',
-  'Shopping|Toys & clothes': 'shopee,lazada,tiki,tiktok shop,uniqlo,quan ao,ao,giay,dep,my pham,clothes,shoes,skincare,cosmetics',
+  'Self-care|Health|Fun': 'goi dau,massage,mat xa,spa,cat toc,lam toc,nhuom toc,uon toc,nail,nails,lam mong,haircut,hair wash,salon,barber,facial,cham soc da',
+  'Medical|Medicine|Health': 'thuoc,nha thuoc,pharmacity,long chau,an khang,pharmacy,medicine',
+  'Medical|Check-ups|Health': 'benh vien,phong kham,kham,kham benh,nha khoa,hospital,doctor,dentist',
+  'Fitness|Gym|Health': 'gym,yoga,pilates',
+  'Shopping|Toys & clothes': 'shopee,lazada,tiki,tiktok,tiktok shop,uniqlo,quan ao,ao,giay,dep,my pham,clothes,shoes,skincare,cosmetics',
   'Fun|Outings': 'xem phim,cgv,galaxy cinema,phim,karaoke,game,steam,movie,cinema,concert',
   'Gifts|Fun': 'qua,qua tang,mung cuoi,gift',
   Parents: 'bieu bo me,bo me,ba me,parents',
@@ -29,7 +33,7 @@ const WORDS = {
   'Saving|Emergency fund': 'tiet kiem,gui tiet kiem,saving,savings',
   Investment: 'dau tu,chung khoan,co phieu,chung chi quy,mua vang,investment,stocks',
   Insurance: 'bao hiem,insurance',
-  'Goods': 'nhap hang,hang hoa,stock',
+  Goods: 'nhap hang,hang hoa,stock',
   Packaging: 'bao bi,dong goi,packaging',
   Shipping: 'phi ship,giao hang,ghn,ghtk,ahamove,shipping',
   Ads: 'quang cao,facebook ads,google ads,tiktok ads,ads',
@@ -41,7 +45,9 @@ const KEYWORDS = Object.entries(WORDS)
   .flatMap(([names, words]) => words.split(',').map((word) => [word, names.split('|')]))
   .sort((a, b) => b[0].length - a[0].length);
 
-const clean = (text) => ` ${plain(text).replace(/[^\p{L}\p{N}!]+/gu, ' ').trim()} `;
+// "Chợ" is a market and "cho" is "for", so only the first one is kept as a
+// word for groceries. Without accents, "di cho" still means the market.
+const clean = (text) => ` ${plain(String(text ?? '').normalize('NFC').replace(/(?<!\p{L})chợ(?!\p{L})/giu, 'market').replace(/^\s*cho\s*$/i, 'market')).replace(/[^\p{L}\p{N}!]+/gu, ' ').trim()} `;
 
 const keywordIn = (words) => KEYWORDS.find(([word]) => words.includes(` ${word} `))?.[0].length ?? 0;
 

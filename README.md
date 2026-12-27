@@ -5,7 +5,8 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 **Open it:** https://smart-spending-ten.vercel.app · **Telegram bot:** [@haji_spending_bot](https://t.me/haji_spending_bot)
 
 - **Money out:** all spending in one list, with its objective and whether it matches a bank record. Type `45k lunch`, tap a favourite, or scan a receipt or payment screenshot and confirm.
-- **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 wallets for each objective.
+- **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 or 8 wallets for each objective. Each month has its own budget, and Telegram asks for the next one on the last evening of the month.
+- **Giving:** what you pay for someone else keeps its type, such as Eating out, and counts in Giving.
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
 - **Report:** each week against the goal, with tips from fixed rules, and each wallet against its plan.
 - **Supplies:** household items and when to restock them.
