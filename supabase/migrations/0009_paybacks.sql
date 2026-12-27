@@ -6,6 +6,7 @@
 alter table public.spendings
   add column owed bigint not null default 0,
   add column guessed boolean not null default false, -- the label came from a keyword, and nobody looked yet
+  add column checked boolean not null default false, -- the person said it is right as it is
   drop constraint spendings_amount_check,
   add constraint spendings_amount_check check (amount >= 0 and owed >= 0 and amount + owed between 1 and 100000000000);
 
@@ -49,6 +50,7 @@ create table public.cash_counts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
   amount bigint not null check (amount between 0 and 100000000000),
+  unlogged bigint not null default 0 check (unlogged >= 0), -- went out since the count before, without being logged
   created_at timestamptz not null default now()
 );
 create index cash_counts_by_user on public.cash_counts (user_id, created_at desc);
@@ -177,6 +179,17 @@ end $$;
 revoke execute on function public.set_owed, public.pay_back, public.undo_pay_back, public.mark_cash from public, anon, authenticated;
 grant execute on function public.set_owed, public.pay_back, public.undo_pay_back to authenticated, service_role;
 grant execute on function public.mark_cash to service_role;
+
+-- One message at 22:00 in Vietnam (15:00 UTC): what is left to check, the cash
+-- check on Sundays, and the budget of a new month, which had its own schedule.
+alter table public.settings add column alert_check boolean not null default true;
+alter table public.telegram_accounts add column last_night date;
+do $$ begin
+  if exists (select from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule(jobname) from cron.job where jobname = 'telegram-budget';
+    perform cron.schedule('telegram-night', '0 15 * * *', $job$ select private.call_telegram('night') $job$);
+  end if;
+end $$;
 
 -- As in 0007, and it compares with what was paid, not with the own share.
 create or replace function public.log_payment(

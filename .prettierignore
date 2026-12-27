@@ -1,5 +1,4 @@
 public/vendor
-public/js/shared/payments.js
 package-lock.json
 *.md
 *.json

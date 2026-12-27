@@ -2,7 +2,7 @@
 // whether a spending has a bank record.
 import { refresh, state, walletOf } from '../data/state.js';
 import { addDays, addMonths, formatDay, iso, monthStart, today } from '../shared/dates.js';
-import { moneyList } from '../shared/payments.js';
+import { moneyList, toCheck } from '../shared/payments.js';
 import { busy, h, icon, section } from '../ui/ui.js';
 
 export const dayOf = (at) => iso(new Date(at));
@@ -17,7 +17,12 @@ export function monthList() {
   return list.rows.filter((r) => monthStart(r.day) === state.month);
 }
 
-export const rowOf = (spending) => monthList().find((r) => r.spending?.id === spending.id);
+// What still needs the person, in the last 30 days.
+export const checkList = () =>
+  toCheck(moneyList(state.recent.movements, state.recent.rows, dayOf, isAside).rows);
+
+export const rowOf = (spending) =>
+  [...monthList(), ...checkList()].find((r) => r.spending?.id === spending.id);
 
 async function moveMonth(n) {
   await busy(null, async () => {

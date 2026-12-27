@@ -15,7 +15,13 @@ export function readCash(text) {
 export function unloggedCash({ last, now, spendings, withdrawals, paidBack, recorded }) {
   if (!last) return 0;
   const sum = (list, of) => list.reduce((total, x) => total + of(x), 0);
-  const expected = last.amount + sum(withdrawals, (w) => w.amount) + sum(paidBack, (b) => b.amount)
-    - sum(spendings.filter((s) => !recorded.has(s.id)), paidOf);
+  const expected =
+    last.amount +
+    sum(withdrawals, (w) => w.amount) +
+    sum(paidBack, (b) => b.amount) -
+    sum(
+      spendings.filter((s) => !recorded.has(s.id)),
+      paidOf,
+    );
   return Math.max(0, expected - now);
 }

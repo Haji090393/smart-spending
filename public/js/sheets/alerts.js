@@ -9,6 +9,7 @@ const ALERTS = [
   ['alert_limits', 'A wallet or label reaches 80% or passes its limit'],
   ['alert_supplies', 'Supplies are due'],
   ['alert_weekly', 'Weekly report on Sunday'],
+  ['alert_check', 'What is left to check, and the cash check on Sunday'],
   ['alert_budget', 'Set the next month’s budget'],
 ];
 
@@ -159,7 +160,7 @@ export async function alertsSheet() {
       h(
         'p',
         { class: 'hint' },
-        'The reminder, supplies and weekly report arrive at 20:00, Vietnam time. The budget is asked at 22:00 on the last day of the month, and for up to 3 more evenings until you set it.',
+        'The reminder, supplies and weekly report arrive at 20:00, Vietnam time. What is left to check comes at 22:00, only when there is something. The budget is asked at 22:00 on the last day of the month, and for up to 3 more evenings until you set it.',
       ),
     ),
   );

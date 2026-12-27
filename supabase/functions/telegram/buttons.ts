@@ -2,15 +2,18 @@
 // deno-lint-ignore-file no-explicit-any
 import { addMonths, formatDay } from '../../../public/js/shared/dates.js';
 import { formatMoney } from '../../../public/js/shared/money.js';
-import { appOf } from '../../../public/js/shared/payments.js';
+import { appOf, paidOf } from '../../../public/js/shared/payments.js';
 import { budgetAt, budgetRow, scopeOf, scopes } from '../../../public/js/shared/plan.js';
 import { ask, db, type Label, mine, notified, owner, planOf, vietnamDay } from './database.ts';
+import { monthlyButtons } from './monthly.ts';
+import { paybackButtons } from './paybacks.ts';
+import { listToCheck, reviewButtons } from './review.ts';
 import { labelButtons, redraw, scopeWith } from './saved.ts';
 import { APP, idFrom, telegram } from './telegram.ts';
 
 // One tap on a button under a message. id is the spending or the payment that
 // the button belongs to, and short the rest of its data.
-type Tap = {
+export type Tap = {
   chat: number;
   user: string;
   message_id: number;
@@ -19,7 +22,7 @@ type Tap = {
   edit: (text: string, buttons?: unknown[][]) => Promise<unknown>;
 };
 
-const REMOVED = 'This was already removed.';
+export const REMOVED = 'This was already removed.';
 
 const showLabels = (tap: Tap, data: any, scope: any) =>
   telegram('editMessageReplyMarkup', {
@@ -28,14 +31,16 @@ const showLabels = (tap: Tap, data: any, scope: any) =>
     reply_markup: { inline_keyboard: labelButtons(tap.id, data, scope) },
   });
 
-const saveOnce = async (row: Record<string, unknown>) => {
+export const saveOnce = async (row: Record<string, unknown>) => {
   const { error } = await db.from('spendings').insert(row);
   if (error && error.code !== '23505') throw error;
 };
 
 async function undo({ user, id, edit }: Tap) {
   const [gone] = await ask(db.from('spendings').delete().eq('id', id).eq('user_id', user).select());
-  return edit(gone ? `↩️ Removed ${formatMoney(gone.amount)}${gone.note ? ` · ${gone.note}` : ''}` : REMOVED);
+  return edit(
+    gone ? `↩️ Removed ${formatMoney(paidOf(gone))}${gone.note ? ` · ${gone.note}` : ''}` : REMOVED,
+  );
 }
 
 async function skip({ user, id, edit }: Tap) {
@@ -73,7 +78,9 @@ async function less({ user, id, edit }: Tap) {
   const [movement] = await ask(mine('payments', user).eq('id', id));
   if (!movement?.gap_spending) return edit(REMOVED);
   const extra =
-    movement.gap < 0 ? db.from('spendings').update({ amount: -movement.gap }) : db.from('spendings').delete();
+    movement.gap < 0
+      ? db.from('spendings').update({ amount: -movement.gap, owed: 0 })
+      : db.from('spendings').delete();
   await ask(extra.eq('id', movement.gap_spending).eq('user_id', user));
   return edit(
     movement.gap < 0
@@ -172,7 +179,7 @@ async function set({ chat, user, message_id, id, short, edit }: Tap) {
   const [row] = await ask(
     db
       .from('spendings')
-      .update({ label_id: label.id, objective_id: home?.objective.id ?? null })
+      .update({ label_id: label.id, objective_id: home?.objective.id ?? null, guessed: false })
       .eq('id', id)
       .eq('user_id', user)
       .select(),
@@ -194,6 +201,9 @@ const BUTTONS: Record<string, (tap: Tap) => Promise<unknown>> = {
   pick,
   move,
   set,
+  ...paybackButtons,
+  ...reviewButtons,
+  ...monthlyButtons,
 };
 
 // A button's data is "action:id", with a third part for some.
@@ -211,6 +221,10 @@ export async function press(query: {
   const [action, id = '', short = ''] = (query.data ?? '').split(':');
   if (action === 'budget' && id === 'keep' && /^\d{4}-\d{2}-01$/.test(short))
     return keepBudget(chat, message_id, short);
+  if (action === 'check') {
+    const user = await owner(chat);
+    return user && listToCheck(chat, user);
+  }
   if (!/^[0-9a-f-]{36}$/.test(id) || !Object.hasOwn(BUTTONS, action)) return;
   const user = await owner(chat);
   if (!user) return;

@@ -2,6 +2,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { boughtSupplies, crossedLimits } from '../../../public/js/shared/alerts.js';
 import { formatMoney } from '../../../public/js/shared/money.js';
+import { paidOf } from '../../../public/js/shared/payments.js';
 import { limitsOf, scopeOf, scopes } from '../../../public/js/shared/plan.js';
 import { ask, db, type Label, mine } from './database.ts';
 import { sayAgain, telegram } from './telegram.ts';
@@ -50,12 +51,22 @@ function giveButton(data: any, row: any) {
   ];
 }
 
+// "600.000đ · dinner", with the own share when friends pay a part.
+export const amountLine = (row: any) =>
+  `${formatMoney(paidOf(row))}${row.note ? ` · ${row.note}` : ''}${row.owed ? `\nYour share: ${formatMoney(row.amount)}. Friends pay back ${formatMoney(row.owed)}.` : ''}`;
+
 const savedButtons = (data: any, row: any, bank = false) => [
   [
     { text: 'Change label', callback_data: `pick:${row.id}` },
     { text: 'Undo', callback_data: `undo:${row.id}` },
   ],
   ...giveButton(data, row),
+  [
+    {
+      text: row.owed ? 'Change my share' : 'They’ll pay me back',
+      callback_data: `owe:${row.id}`,
+    },
+  ],
   ...(bank ? [[{ text: 'My own transfer', callback_data: `own:${row.id}` }]] : []),
 ];
 
@@ -71,7 +82,7 @@ export async function confirm(
 ): Promise<number | undefined> {
   const scope = scopeOf(data, row.objective_id);
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
-  const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, place(data, row)];
+  const lines = [`✅ ${amountLine(row)}`, place(data, row)];
   if (settings.alert_limits !== false)
     lines.push(...crossedLimits(limitsOf(scope), month, [...month, row]).map((l: string) => `⚠️ ${l}`));
   for (const { supply, day } of boughtSupplies(supplies, [row])) {
@@ -99,7 +110,7 @@ export async function redraw(chat: number, user: string, message_id: number, id:
   await telegram('editMessageText', {
     chat_id: chat,
     message_id,
-    text: `✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}\n${place(data, row)}`,
+    text: `✅ ${amountLine(row)}\n${place(data, row)}`,
     reply_markup: { inline_keyboard: savedButtons(data, row, movement?.bank) },
   });
 }

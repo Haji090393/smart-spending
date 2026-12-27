@@ -2,8 +2,9 @@
 // deno-lint-ignore-file no-explicit-any
 import { weekMessage } from '../../../public/js/shared/alerts.js';
 import { addDays } from '../../../public/js/shared/dates.js';
+import { readCash } from '../../../public/js/shared/cash.js';
 import { formatMoney, parseQuick } from '../../../public/js/shared/money.js';
-import { appOf, moneyList } from '../../../public/js/shared/payments.js';
+import { appOf } from '../../../public/js/shared/payments.js';
 import { givenFor, placeFor } from '../../../public/js/shared/placing.js';
 import { scopes } from '../../../public/js/shared/plan.js';
 import { byLabel, sum } from '../../../public/js/shared/report.js';
@@ -14,14 +15,14 @@ import {
   db,
   everything,
   type Label,
-  mine,
+  moneySince,
   notified,
   owner,
-  planOf,
-  spendings,
   vietnamDay,
 } from './database.ts';
+import { listOwed } from './paybacks.ts';
 import { connectPhone } from './payments.ts';
+import { countCash, listToCheck } from './review.ts';
 import { confirm } from './saved.ts';
 import { APP, idFrom, say } from './telegram.ts';
 
@@ -37,6 +38,9 @@ If I pick the wrong label, tap Change label and I'll remember it.
 /today shows today's spending
 /week shows this week
 /money lists money in and out for 7 days
+/check goes through what still needs you
+/owed lists what friends still pay back
+“cash 200k” notes how much cash you have
 /auto logs payments from your iPhone's notifications
 
 To scan a receipt, open ${APP}`;
@@ -134,6 +138,10 @@ export async function receive(update: any) {
     );
   }
   if (text === '/money') return listMoney(chat, user);
+  if (text === '/check') return listToCheck(chat, user);
+  if (text === '/owed') return listOwed(chat, user);
+  const cash = readCash(text);
+  if (cash !== null) return countCash(chat, user, cash, message.message_id);
   if (text === '/today' || text === '/week') return listDays(chat, user, text);
   if (!text || text.startsWith('/')) return say(chat, HELP);
   return log(chat, user, message.message_id, text);
@@ -164,29 +172,7 @@ async function listDays(chat: number, user: string, command: string) {
 
 // Money in and out in the last 7 days, newest first.
 async function listMoney(chat: number, user: string) {
-  const today = vietnamDay(new Date());
-  const from = addDays(today, -6);
-  const [movements, rows, data] = await Promise.all([
-    ask(
-      mine('movements', user)
-        .gte('created_at', `${from}T00:00:00+07:00`)
-        .order('placed_at', { ascending: false })
-        .limit(1000),
-    ),
-    spendings(user, from),
-    planOf(user),
-  ]);
-  const aside = new Set(
-    scopes(data)
-      .flatMap((s) => s.setAside(rows))
-      .map((r) => r.id),
-  );
-  const list = moneyList(
-    movements,
-    rows,
-    (at: string) => vietnamDay(new Date(at)),
-    (s: { id: string }) => aside.has(s.id),
-  );
+  const { list } = await moneySince(user, addDays(vietnamDay(new Date()), -6));
   if (!list.rows.length) return say(chat, 'No money in or out in the last 7 days.');
   const lines = [
     `Money in and out, last 7 days`,
