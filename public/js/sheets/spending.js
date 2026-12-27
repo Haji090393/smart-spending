@@ -17,10 +17,16 @@ import { today } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
 import { limitsOf, scopes } from '../shared/plan.js';
 import { sum } from '../shared/report.js';
-import { KINDS } from '../shared/templates.js';
 import { pictureOf } from '../ui/icons.js';
-import { amountInput, confirmDelete, labelSelect, needAmount } from '../ui/inputs.js';
-import { busy, closeSheet, field, form, h, picture, segments, sheet, toast } from '../ui/ui.js';
+import {
+  amountInput,
+  confirmDelete,
+  labelSelect,
+  needAmount,
+  objectivePicker,
+  whoPicker,
+} from '../ui/inputs.js';
+import { busy, closeSheet, field, form, h, picture, sheet, toast } from '../ui/ui.js';
 import { movementSheet } from './movement.js';
 
 export async function saveSpending(rows, { undo = false } = {}) {
@@ -142,18 +148,10 @@ function kindPicker(row, note) {
         ),
         // Only where it changes something. A gift is in Giving already.
         counts &&
-          segments(
-            'Who was it for?',
-            [
-              ['me', 'Me'],
-              ['other', 'Someone else'],
-            ],
-            given ? 'other' : 'me',
-            (v) => {
-              given = v === 'other';
-              draw();
-            },
-          ),
+          whoPicker(given, (value) => {
+            given = value;
+            draw();
+          }),
         counts &&
           given &&
           h(
@@ -168,19 +166,13 @@ function kindPicker(row, note) {
               `${walletOf(label_id) ? `, not in ${walletOf(label_id).name}` : ''}.${label_id ? ` It still shows as ${labelName(label_id).toLowerCase()}.` : ''}`,
             ),
           ),
-        state.objectives.length > 1 &&
-          segments(
-            'Objective',
-            state.objectives.map((o) => [o.id, KINDS[o.kind].name, o.kind]),
-            own.objective.id,
-            (id) => {
-              const to = scope(id);
-              label_id =
-                to.labels.find((l) => l.name === labelOf(label_id)?.name)?.id ?? suggest(note(), to) ?? null;
-              own = to;
-              draw();
-            },
-          ),
+        objectivePicker(own.objective.id, (id) => {
+          const to = scope(id);
+          label_id =
+            to.labels.find((l) => l.name === labelOf(label_id)?.name)?.id ?? suggest(note(), to) ?? null;
+          own = to;
+          draw();
+        }),
       ].filter(Boolean),
     );
   };

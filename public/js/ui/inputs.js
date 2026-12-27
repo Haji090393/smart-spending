@@ -3,7 +3,7 @@ import { choose, labelOf, scope, state, walletOf } from '../data/state.js';
 import { formatMoney, parseAmount } from '../shared/money.js';
 import { KINDS } from '../shared/templates.js';
 import { pictureOf } from './icons.js';
-import { busy, field, h, tile } from './ui.js';
+import { busy, h, segments, tile } from './ui.js';
 
 export const labelTile = (label_id, look) =>
   tile(pictureOf(labelOf(label_id)?.name, walletOf(label_id)?.name), look);
@@ -42,14 +42,28 @@ export function fillLabels(select, value, objective) {
 
 // Which objective a spending is for. Left out while there is only one.
 export function objectivePicker(id, onchange) {
-  const select = h(
-    'select',
-    { name: 'objective', onchange: () => onchange(select.value) },
-    state.objectives.map((o) => scope(o.id)).map((s) => h('option', { value: s.objective.id }, s.name)),
+  return (
+    state.objectives.length > 1 &&
+    segments(
+      'Objective',
+      state.objectives.map((o) => [o.id, KINDS[o.kind].name, o.kind]),
+      id,
+      onchange,
+    )
   );
-  select.value = id;
-  return state.objectives.length > 1 && field('Objective', select);
 }
+
+// Who a spending was for. What was for someone else counts in Giving.
+export const whoPicker = (given, onchange) =>
+  segments(
+    'Who was it for?',
+    [
+      ['me', 'Me'],
+      ['other', 'Someone else'],
+    ],
+    given ? 'other' : 'me',
+    (value) => onchange(value === 'other'),
+  );
 
 // Shows how the typed amount is understood, so 45 is not mistaken for 45k.
 export function amountInput(value, props = {}) {

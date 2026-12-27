@@ -347,9 +347,13 @@ group('The types and budgets in a browser', {
     });
     await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
     await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 }); await fits(); await shot('scan', '#sheet');
-    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.getByLabel('Objective').selectOption({ label: 'Business' }); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
+    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.locator('#sheet').getByText('Someone else').click(); await page.locator('#sheet').getByText('Business', { exact: true }).click(); assert.equal(await page.locator('#sheet').getByText('Someone else').isVisible(), false); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
     await tap('Report'); await tap('All'); await page.getByText('By objective').waitFor(); assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await fits(); await shot('report-together');
     await page.getByRole('button', { name: /^Personal ?0đ/ }).click(); assert.equal(await page.getByText('By objective').count(), 0);
+    assert.equal(sql(`select given from spendings where user_id = '${p.id}' and source = 'image'`), 'f');
+    // The same receipt, paid for friends.
+    await tap('Money out'); await tap('All'); await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') }); await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 });
+    await page.locator('#sheet').getByText('Personal', { exact: true }).click(); await page.locator('#sheet').getByText('Someone else').click(); await tap('Confirm'); await page.getByText(/It counts in Giving/).waitFor(); await page.getByText('Giving, Eating out').first().waitFor();
     // The reader writes notes about its settings and the image as errors.
     assert.deepEqual(errors.filter((e) => !/^(Warning: Parameter not found|Estimating resolution|Detected \d+ diacritics|Image too small|Line cannot)/.test(e)), []);
   }),
