@@ -276,12 +276,12 @@ test('money in and out: one line for each movement, and what does not match', ()
   const list = moneyList([
     move('a', '01', 'saved', 45000, { spending: spend('a', 45000, 'GrabFood') }),
     move('b', '02', 'same', 45000, { app: 'grab', twin: 'a', spending: spend('a', 45000, 'GrabFood') }),
-    move('c', '03', 'in', 5000, { gap: -32000 }),
+    move('c', '03', 'in', 5000, { incoming: true, gap: -32000 }),
     move('d', '04', 'saved', 9000, { note: 'tea' }),
   ], [spend('a', 45000, 'GrabFood'), spend('h', 20000, 'cash')], (t) => t.slice(0, 10));
-  assert.deepEqual([list.in, list.out], [5000, 106000]);
+  assert.deepEqual([list.in, list.out], [5000, 65000]);
   assert.deepEqual(list.rows.map((r) => [r.id, r.status, r.check]), [
-    ['h', 'Logged by you', false], ['d', 'Removed from your spending', false], ['c', '', false], ['gap-c', 'No notification arrived', true], ['a', 'In your spending', false],
+    ['h', '', false], ['d', 'Removed from your spending', false], ['c', '', false], ['gap-c', 'No notification arrived', true], ['a', '', false],
   ]);
   assert.deepEqual(list.rows.at(-1).apps, ['Techcombank', 'Grab']);
 });

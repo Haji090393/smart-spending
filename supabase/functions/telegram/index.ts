@@ -103,7 +103,7 @@ async function everything(user: string, today: string) {
 
 async function link(chat: number, code: string) {
   const [found] = await ask(db.from('telegram_codes').delete().eq('code', code).gt('expires_at', new Date().toISOString()).select());
-  if (!found) return say(chat, `This link has expired. Open ${APP}, tap the bell on the Spending screen and connect again.`);
+  if (!found) return say(chat, `This link has expired. Open ${APP}, tap the bell on the Money out screen and connect again.`);
   // A chat belongs to one account, so linking moves it to the newest one.
   await ask(db.from('telegram_accounts').delete().eq('chat_id', chat));
   await ask(db.from('telegram_accounts').upsert({ user_id: found.user_id, chat_id: chat }));
@@ -126,7 +126,10 @@ function place(data: any, label: any) {
   const scope = scopeOf(data, wallet?.objective_id);
   return [data.objectives.length > 1 && scope.name, wallet?.name, label.name].filter(Boolean).join(' · ');
 }
-const savedButtons = (id: string) => [[{ text: 'Change label', callback_data: `pick:${id}` }, { text: 'Undo', callback_data: `undo:${id}` }]];
+const savedButtons = (id: string, bank = false) => [
+  [{ text: 'Change label', callback_data: `pick:${id}` }, { text: 'Undo', callback_data: `undo:${id}` }],
+  ...(bank ? [[{ text: 'My own transfer', callback_data: `own:${id}` }]] : []),
+];
 
 // The latest choices, used to suggest a label.
 const choices = (user: string) =>
@@ -173,7 +176,7 @@ async function notified(user: string, id: string) {
 // Tells the person what was saved, with the limits it crossed and the supplies
 // it bought. Returns the id of the message.
 // deno-lint-ignore no-explicit-any
-async function confirm(chat: number, user: string, row: any, { month, data, settings, supplies }: any, original = ''): Promise<number | undefined> {
+async function confirm(chat: number, user: string, row: any, { month, data, settings, supplies }: any, original = '', bank = false): Promise<number | undefined> {
   const scope = scopeOf(data, row.objective_id);
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
   const lines = [`✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}`, label ? place(data, label) : `${data.objectives.length > 1 ? `${scope.name} · ` : ''}No label yet`];
@@ -183,7 +186,7 @@ async function confirm(chat: number, user: string, row: any, { month, data, sett
     lines.push(`🧺 ${supply.name} marked as bought.`);
   }
   if (original) lines.push('', original);
-  const sent = await sayAgain(chat, lines.join('\n'), label ? savedButtons(row.id) : [...labelButtons(row.id, data, scope), ...savedButtons(row.id).map((b) => b.slice(1))]);
+  const sent = await sayAgain(chat, lines.join('\n'), label ? savedButtons(row.id, bank) : [...labelButtons(row.id, data, scope), ...savedButtons(row.id, bank).map((b, i) => (i ? b : b.slice(1)))]);
   return sent.result?.message_id;
 }
 
@@ -249,8 +252,9 @@ async function payment(body: any) {
 // The bank's balance moved more than its notifications explain.
 async function warnOfGap(user: string, chat: number, id: string) {
   await new Promise((resolve) => setTimeout(resolve, Number(env('GAP_WAIT_MS') || 20000)));
-  const [row] = await ask(mine('payments', user).eq('id', id));
-  if (!row?.gap) return;
+  // Several notifications can lead here, so the first one claims the warning.
+  const [row] = await ask(db.from('payments').update({ gap_message_id: 0 }).eq('id', id).eq('user_id', user).neq('gap', 0).is('gap_message_id', null).select());
+  if (!row) return;
   const amount = formatMoney(Math.abs(row.gap));
   const bank = appOf(row.app).name;
   const sent = row.gap < 0
@@ -287,7 +291,7 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
     p_user: user, p_app: read.app.key, p_in: read.kind === 'in', p_amount: read.amount, p_names: read.names,
     p_fingerprint: await sha256(Object.values(notification).join('\n')), p_better: !read.app.bank, p_top_up: read.topUp,
     p_note: row.note, p_label: label_id, p_objective: scope.objective.id, p_day: today,
-    p_balance: read.balance ?? null, p_account: read.account ?? null,
+    p_balance: read.balance ?? null, p_account: read.account ?? null, p_bank: Boolean(read.app.bank), p_mentions: read.mentions ?? [],
   }));
   const amount = formatMoney(read.amount);
 
@@ -299,9 +303,18 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
       await tell(`${text}${rest} You had saved it already, so it may be counted twice.`, [[{ text: rest ? 'Keep only the rest' : 'Remove the extra one', callback_data: `less:${saved.found}` }]]);
     } else if (saved.found_message_id) await telegram('editMessageText', { chat_id: chat, message_id: saved.found_message_id, text });
   }
-  if (saved.result === 'in' && !saved.twin) await tell(`${amount} came into ${read.app.name}. It is not counted as spending.\n\n${original}`);
+  // The same amount went the other way in another account, but hours apart.
+  const maybe = saved.maybe ? `\n${appOf(saved.maybe).name} showed the same amount the other way. If you moved it between your accounts, tap My own transfer.` : '';
+  const own = read.app.bank ? [[{ text: 'My own transfer', callback_data: `own:${saved.id}` }]] : [];
+  if (saved.result === 'transfer') {
+    const other = saved.other ? appOf(saved.other).name : 'your other account';
+    const [from, to] = read.kind === 'in' ? [other, read.app.name] : [read.app.name, other];
+    await tell(`↔️ ${amount} moved from ${from} to ${to}. It is your own transfer, so it is not counted as spending or money in.\n\n${original}`, [[{ text: 'Not a transfer', callback_data: `real:${saved.id}` }]]);
+    if (chat && saved.message_id) await telegram('editMessageText', { chat_id: chat, message_id: saved.message_id, text: `↔️ ${amount} · Your own transfer, not counted.` });
+  }
+  if (saved.result === 'in' && !saved.twin) await tell(`${amount} came into ${read.app.name}. It is not counted as spending.${maybe}\n\n${original}`, own);
   if (saved.result === 'in' && saved.twin) {
-    await tell(`${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.\n\n${original}`, [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }]]);
+    await tell(`${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.${maybe}\n\n${original}`, [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }], ...own]);
   }
   if (saved.result === 'same') await tell(`${amount} from ${read.app.name} was already shown, so it is counted once.\n\n${original}`);
   if (saved.result === 'same' && saved.changed && chat && saved.message_id) await redraw(chat, user, saved.message_id, saved.twin, all.data);
@@ -314,26 +327,27 @@ async function savePayment(user: string, chat: number | undefined, body: any, te
       typed: 'You logged the same amount a short while ago. Is this another payment?',
       top_up: 'This looks like money moved to your e-wallet. Is it a spending?',
     } as any)[saved.reason];
-    await tell(`${amount} · ${read.note}, from ${read.app.name}\n${why}\n\n${original}`, [[{ text: 'Yes, save it', callback_data: `add:${saved.id}` }, { text: 'No', callback_data: `skip:${saved.id}` }]]);
+    await tell(`${amount} · ${read.note}, from ${read.app.name}\n${why}\n\n${original}`, [[{ text: 'Yes, save it', callback_data: `add:${saved.id}` }, { text: 'No', callback_data: `skip:${saved.id}` }], ...own]);
   }
   if (saved.result === 'saved' && chat) {
-    const message_id = await confirm(chat, user, { ...row, id: saved.id }, all, original);
+    const message_id = await confirm(chat, user, { ...row, id: saved.id }, all, `${maybe.trim()}${maybe ? '\n\n' : ''}${original}`, Boolean(read.app.bank));
     if (message_id) await ask(db.from('payments').update({ message_id }).eq('id', saved.id).eq('user_id', user));
     // Another app may have described it better while the message was on its way.
     const [now] = await ask(mine('spendings', user).eq('id', saved.id));
     if (message_id && now && now.note !== row.note) await redraw(chat, user, message_id, saved.id, all.data);
   }
-  return saved.gap ? saved.id : undefined;
+  return saved.gap_id ?? undefined;
 }
 
 // deno-lint-ignore no-explicit-any
 async function redraw(chat: number, user: string, message_id: number, id: string, data: any) {
   const [row] = await ask(mine('spendings', user).eq('id', id));
   if (!row) return;
+  const [movement] = await ask(mine('payments', user, 'bank').eq('id', id));
   const label = data.labels.find((l: Label) => l.id === row.label_id);
   await telegram('editMessageText', {
-    chat_id: chat, message_id, text: `✅ ${formatMoney(row.amount)} · ${row.note}\n${label ? place(data, label) : 'No label yet'}`,
-    reply_markup: { inline_keyboard: savedButtons(id) },
+    chat_id: chat, message_id, text: `✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}\n${label ? place(data, label) : 'No label yet'}`,
+    reply_markup: { inline_keyboard: savedButtons(id, movement?.bank) },
   });
 }
 
@@ -376,7 +390,16 @@ async function press(query: { id: string; data?: string; message?: { message_id:
     await ask(extra.eq('id', movement.gap_spending).eq('user_id', user));
     return edit(movement.gap < 0 ? `Changed to ${formatMoney(-movement.gap)}, which is still missing.` : 'Removed the extra one.');
   }
+  if (action === 'own') {
+    await ask(db.rpc('mark_transfer', { p_id: id, p_on: true, p_user: user }));
+    const [row] = await ask(mine('payments', user).eq('id', id));
+    return row?.state === 'transfer' ? edit(`↔️ ${formatMoney(row.amount)} · Your own transfer, not counted.`, [[{ text: 'Not a transfer', callback_data: `real:${id}` }]]) : edit('This was already changed.');
+  }
   const data = await planOf(user);
+  if (action === 'real') {
+    const out = await ask(db.rpc('mark_transfer', { p_id: id, p_on: false, p_user: user }));
+    return out ? redraw(chat, user, query.message!.message_id, out, data) : edit('Counted as money in.');
+  }
   if (action === 'add') {
     const [waiting] = await ask(mine('payments', user).eq('id', id).eq('state', 'asked'));
     if (!waiting) return edit('This is no longer waiting. If it is missing, send it like “45k lunch”.');
@@ -416,7 +439,8 @@ async function press(query: { id: string; data?: string; message?: { message_id:
     if (!label) return;
     const home = scopes(data).find((s) => s.labels.some((l: Label) => l.id === label.id));
     const [row] = await ask(db.from('spendings').update({ label_id: label.id, objective_id: home?.objective.id ?? null }).eq('id', id).eq('user_id', user).select());
-    await edit(row ? `✅ ${formatMoney(row.amount)}${row.note ? ` · ${row.note}` : ''}\n${place(data, label)}` : 'This was already removed.', row ? savedButtons(id) : []);
+    if (row) await redraw(chat, user, query.message!.message_id, id, data);
+    else await edit('This was already removed.');
   }
 }
 
@@ -433,7 +457,7 @@ async function receive(update: any) { // deno-lint-ignore-line no-explicit-any
   if (code) return link(chat, code);
 
   const user = await owner(chat);
-  if (!user) return say(chat, `This chat isn't connected yet. Open ${APP}, log in, tap the bell on the Spending screen, then copy the message shown there and send it here.`);
+  if (!user) return say(chat, `This chat isn't connected yet. Open ${APP}, log in, tap the bell on the Money out screen, then copy the message shown there and send it here.`);
   if (message.photo || message.document) return say(chat, `I can't read images here. To scan one on your phone, open ${APP}`);
   if (text === '/auto') return connectPhone(chat, user);
   if (text === '/auto_off') {
@@ -468,7 +492,7 @@ async function listMoney(chat: number, user: string) {
     ask(mine('movements', user).gte('created_at', `${from}T00:00:00+07:00`).order('placed_at', { ascending: false }).limit(1000)), spendings(user, from), planOf(user),
   ]);
   const aside = new Set(scopes(data).flatMap((s) => s.setAside(rows)).map((r) => r.id));
-  const list = moneyList(movements, rows.filter((r) => !aside.has(r.id)), (at: string) => vietnamDay(new Date(at)));
+  const list = moneyList(movements, rows, (at: string) => vietnamDay(new Date(at)), (s: { id: string }) => aside.has(s.id));
   if (!list.rows.length) return say(chat, 'No money in or out in the last 7 days.');
   const lines = [`Money in and out, last 7 days`, `In: ${formatMoney(list.in)}`, `Out: ${formatMoney(list.out)}`];
   let day = '';
@@ -476,7 +500,7 @@ async function listMoney(chat: number, user: string) {
   for (const r of list.rows.slice(0, 40)) {
     if (r.day !== day) lines.push('', `${r.day.slice(8)}/${r.day.slice(5, 7)}`);
     day = r.day;
-    lines.push(`${r.check ? '⚠️ ' : ''}${r.type === 'in' ? '+' : '−'}${formatMoney(r.amount)} · ${(r.name || 'No note').slice(0, 40)}${r.check ? ` (${r.status})` : ''}`);
+    lines.push(`${r.check ? '⚠️ ' : ''}${{ in: '+', out: '−', transfer: '↔️ ' }[r.type as string]}${formatMoney(r.amount)} · ${(r.name || 'No note').slice(0, 40)}${r.status ? ` (${r.status})` : ''}`);
   }
   if (list.rows.length > 40) lines.push('', `${list.rows.length - 40} more.`);
   lines.push('', `Open Money in ${APP} for the whole month.`);

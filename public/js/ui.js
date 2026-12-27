@@ -66,12 +66,13 @@ export function meter(value, max, state, name) {
 }
 
 const ICONS = {
+  match: 'M3 12l5 5L19 5',
   arrow: 'M2 11h17M12 4l7 7-7 7', back: 'M20 11H3M10 4l-7 7 7 7',
   bell: 'M4 16h14l-2-3V9a5 5 0 0 0-10 0v4zM9 19h4', person: 'M11 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3 20c0-4 3.500-6 8-6s8 2 8 6',
 };
-export function icon(name) {
+export function icon(name, size = 22) {
   const make = (tag, props) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) el.setAttribute(k, v); return el; };
-  const svg = make('svg', { viewBox: '0 0 22 22', width: 22, height: 22, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' });
+  const svg = make('svg', { viewBox: '0 0 22 22', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' });
   svg.append(make('path', { d: ICONS[name] }));
   return svg;
 }

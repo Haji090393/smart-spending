@@ -2,7 +2,10 @@
 
 ## Money in and out (27 December 2026)
 
-- A new Money page lists every movement read from phone notifications, money in and out, next to the spending logged by hand. Each line says whether it is counted as spending, and To check gathers the ones that don't match.
+- The Spending and Money pages are now Money out and Money in. Money out lists the spending of all objectives together. Each row shows its objective and whether it matches a bank or Grab record. Filters show one objective, what needs checking, or what isn't counted.
+- Money in shows how much there is, from the newest balance of each bank account, and everything that came in.
+- Money moved between the person's own bank accounts counts as neither spending nor money in. Two notifications for the same amount, one out and one in, within 30 minutes are taken as a transfer, and so is one that names the other account. Any other can be marked in Telegram or the app, and changed back.
+- Quick add in the app finds the objective and label from the words, as Telegram does.
 - The bank's balance is compared between notifications. When money moved without a notification, the bot warns in Telegram and can save it as spending. The first notification only sets the starting balance.
 - `/money` in Telegram lists the last 7 days.
 - A payment typed after its notification was saved can be joined with it in one tap. A second app that is up to 3 hours late is asked about instead of counted again.

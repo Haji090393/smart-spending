@@ -8,9 +8,9 @@ import { busy, h } from './ui.js';
 
 export const state = {};
 export const reset = (user = null) => Object.assign(state, {
-  user, tab: 'spending', objective: null, wallet: null, setup: null,
+  user, tab: 'out', objective: null, wallet: null, setup: null,
   objectives: [], wallets: [], labels: [], settings: {}, favourites: [], supplies: [], choices: [], totals: [],
-  month: monthStart(today()), rows: [], thisMonth: [], thisWeek: [], filter: null, movements: [], moneyFilter: 'all',
+  month: monthStart(today()), rows: [], thisMonth: [], thisWeek: [], filter: null, movements: [], balances: [],
   week: weekStart(today()), weekRows: [], pickedDay: null,
 });
 reset();
@@ -39,15 +39,16 @@ export async function loadSpending() {
   const now = monthStart(today());
   const week = weekStart(today());
   const month = (from) => db.spendingsBetween(from, addDays(addMonths(from, 1), -1));
-  const [rows, thisMonth, weekRows, thisWeek, totals, movements] = await Promise.all([
+  const [rows, thisMonth, weekRows, thisWeek, totals, movements, balances] = await Promise.all([
     month(state.month),
     state.month === now ? null : month(now),
     db.spendingsBetween(addDays(state.week, -7), addDays(state.week, 6)),
     state.week === week ? null : db.spendingsBetween(week, addDays(week, 6)),
     db.targetTotals(),
     db.movementsBetween(state.month, addDays(addMonths(state.month, 1), -1)),
+    db.balances(),
   ]);
-  Object.assign(state, { rows, movements, thisMonth: thisMonth ?? rows, weekRows, totals, thisWeek: thisWeek ?? weekRows.filter((r) => r.spent_on >= week) });
+  Object.assign(state, { rows, movements, balances, thisMonth: thisMonth ?? rows, weekRows, totals, thisWeek: thisWeek ?? weekRows.filter((r) => r.spent_on >= week) });
 }
 
 export async function refresh() {

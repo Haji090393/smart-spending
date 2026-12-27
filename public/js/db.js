@@ -35,6 +35,10 @@ export async function movementsBetween(from, to) {
   }
 }
 
+export const balances = () => ask(client.from('balances').select('*'));
+// Marks a bank movement as money moved between the person's own accounts.
+export const markTransfer = (id, on) => ask(client.rpc('mark_transfer', { p_id: id, p_on: on }));
+
 // The latest choices, used to suggest a label.
 export const recentChoices = () =>
   ask(client.from('spendings').select('shop,note,label_id').not('label_id', 'is', null).order('created_at', { ascending: false }).limit(300));

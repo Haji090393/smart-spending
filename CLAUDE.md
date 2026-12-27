@@ -24,7 +24,8 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 
 - Amounts are whole đồng. Days are local calendar days, written `YYYY-MM-DD`.
 - Money coming in is listed but never counts as spending or changes a budget.
-- `log_payment` keeps the bank's own order in `placed_at`, because notifications can arrive out of order. A `gap` is money that moved unseen just before that row.
+- Money moved between the person's own bank accounts (`payments.state` `transfer`) is neither spending nor money in. `mark_transfer` sets it and takes it back.
+- `place_payments` keeps the bank's own order in `placed_at`, because notifications can arrive out of order. A `gap` is money that moved unseen just before that row.
 - Money set aside never counts as spending, in any total, goal, limit or report.
 - Left to spend = monthly amount − `save` wallets − spending. Weekly goal suggestion = what is left after `save` wallets and fixed costs, × 12 / 52.
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
@@ -43,9 +44,9 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/js/report.js`, `alerts.js` | Weekly report, limits, evening message. Shared with the bot |
 | `public/js/money.js`, `dates.js`, `labels.js` | Reading amounts, dates, label suggestions by keyword. Shared with the bot |
 | `public/js/payments.js` | Reading payment notifications, and the list of money in and out. Shared with the bot |
-| `public/js/movements.js` | Money page |
+| `public/js/movements.js` | Money in, and the list in Money out |
 | `public/js/state.js` | What the app knows, loading, shared inputs |
-| `public/js/app.js` | Spending, report, supplies, alerts, login, navigation |
+| `public/js/app.js` | Money out, report, supplies, alerts, login, navigation |
 | `public/js/budget.js`, `setup.js` | Budget screen, first-time setup |
 | `public/js/receipt.js`, `ocr.js` | Reading receipts and payment screenshots |
 | `supabase/functions/telegram` | The bot. It imports the shared files, so they must not use browser features |
@@ -63,7 +64,7 @@ Swiss / International: one grid, everything flush left, black rules, square corn
 
 ## Test
 
-`npm test` covers the shared rules. For the screens or the database, run the migrations on a local Postgres behind PostgREST, with a stand-in for `auth.uid()`, and start the app with `SUPABASE_URL` and `SUPABASE_KEY`. `e2e/setup.sh <folder>` sets this up, and `node e2e/payments.e2e.mjs <folder>` runs every payment scenario through the bot, the database and the Money page. Skip `0003_telegram_schedule.sql` there, because it needs `pg_cron` and `pg_net`. The bot runs in Deno, and `TELEGRAM_API` can point it at a stand-in. Never test against the live project.
+`npm test` covers the shared rules. For the screens or the database, run the migrations on a local Postgres behind PostgREST, with a stand-in for `auth.uid()`, and start the app with `SUPABASE_URL` and `SUPABASE_KEY`. `e2e/setup.sh <folder>` sets this up, and `node e2e/payments.e2e.mjs <folder>` runs every payment scenario through the bot, the database and the app. Skip `0003_telegram_schedule.sql` there, because it needs `pg_cron` and `pg_net`. The bot runs in Deno, and `TELEGRAM_API` can point it at a stand-in. Never test against the live project.
 
 ## Release
 

@@ -64,6 +64,10 @@ input:is([type=checkbox], [type=radio]):checked::before { content: ""; width: 14
 .ruled small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 li.row small { display: block; }
 .figure { font-weight: 600; flex: none; }
+.detail { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-width: 0; } .detail small { min-width: 0; flex: 1; }
+.tag { flex: none; border: 1px solid var(--ink); padding: 0 7px; font-size: .8rem; line-height: 1.5; font-weight: 600; }
+.tag.family { background: var(--track); } .tag.business { background: var(--ink); color: var(--page); }
+.match { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: .9rem; color: var(--soft); } .match.yes { color: var(--ink); font-weight: 500; }
 .figure.over { background: var(--ink); color: var(--page); padding: 1px 8px; width: max-content; }
 .meter { display: block; height: 8px; margin-top: 8px; background: var(--track); }
 .meter i { display: block; height: 100%; background: var(--main); }

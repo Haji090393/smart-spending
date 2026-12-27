@@ -4,8 +4,8 @@ import { TELEGRAM_BOT } from './config.js';
 import * as db from './db.js';
 import { addDays, addMonths, formatDay, monthStart, today, weekStart } from './dates.js';
 import { formatMoney, parseAmount, parseQuick } from './money.js';
-import { limitsOf, monthOf, takeObjective } from './plan.js';
-import { moneyView } from './movements.js';
+import { limitsOf, placeFor, takeObjective } from './plan.js';
+import { matchLine, moneyInView, movementSheet, outList, rowOf } from './movements.js';
 import { bestReading } from './receipt.js';
 import { byLabel, limitState, sum, supplyStatus, weeklyReport } from './report.js';
 import { beginSetup, setupView } from './setup.js';
@@ -56,50 +56,34 @@ async function saveSpending(rows, { undo = false } = {}) {
   });
 }
 
-// ---------- Spending screen ----------
+// ---------- Money out ----------
 
 const quickRow = (amount, note, label_id, objective_id) => ({ amount, note: note.slice(0, 500), label_id, objective_id, spent_on: today(), source: 'quick' });
 
 async function quickAdd(text) {
-  // "200k ads for business" goes to Business, whichever objective is open.
-  const objective = takeObjective(text, state.objectives);
-  const inside = scope(objective?.id ?? state.objective);
   const quick = parseQuick(text);
   if (!quick) throw new Error('Add an amount, such as “45k lunch”.');
   if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
   if (quick.amount > 1e11) throw new Error('That amount is too large. Please check it.');
-  await saveSpending([quickRow(quick.amount, quick.note, suggest(quick.note, inside), inside.objective.id)], { undo: true });
+  // "200k ads for business" goes to Business, whichever filter is on. With no
+  // name and no filter, the words decide, as in Telegram.
+  const open = takeObjective(text, state.objectives) ? null : state.objectives.find((o) => o.id === state.filter);
+  const place = open ? { scope: scope(open.id), label_id: suggest(quick.note, scope(open.id)) } : placeFor(quick.note, state, state.choices);
+  await saveSpending([quickRow(quick.amount, quick.note, place.label_id, place.scope.objective.id)], { undo: true });
 }
 
-const figure = (name, value, state = '') => h('div', {}, h('span', { class: 'soft' }, name), h('b', { class: `number figure ${state}` }, value));
-
-function spendingView() {
-  const { month, filter } = state;
-  const s = scope();
-  const rows = s.all(state.rows);
-  const isNow = month === monthStart(today());
-  const name = formatDay(month, { month: 'long' });
-  const m = monthOf(s, state.rows);
-  const goal = s.objective.weekly_goal;
-  const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
-  const wallet = (r) => s.wallet(r)?.id ?? 'none';
-  const shown = filter ? rows.filter((r) => wallet(r) === filter) : rows;
-  const days = [...new Set(shown.map((r) => r.spent_on))];
-  const used = new Set(rows.map(wallet));
-  const filters = [...s.wallets.filter((w) => used.has(w.id)).map((w) => [w.id, w.name]), ...(used.has('none') ? [['none', 'No wallet']] : [])];
+function moneyOutView() {
   const due = state.supplies.filter((x) => supplyStatus(x, today()).days <= 0);
   const files = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => { const picked = [...e.target.files]; e.target.value = ''; if (picked.length) reviewImages(picked); } });
-  const pick = (id, text) => h('button', { type: 'button', 'aria-pressed': String((filter ?? null) === id), onclick: () => { state.filter = id; render(); } }, text);
-
   return [
-    h('div', { class: 'between top' }, state.objectives.length > 1 ? objectiveTabs() : h('h1', { class: 'grow' }, 'Spending'),
+    h('div', { class: 'between top' }, h('h1', { class: 'grow' }, 'Money out'),
       h('button', { type: 'button', class: 'icon', 'aria-label': 'Alerts', onclick: (e) => busy(e.currentTarget, alertsSheet) }, icon('bell')),
       h('button', { type: 'button', class: 'icon', 'aria-label': 'Account', onclick: accountSheet }, icon('person'))),
     form({ class: 'quick' }, (f) => quickAdd(f.quick.value),
-      h('label', {}, h('b', {}, 'Add spending'), h('input', { class: 'large', name: 'quick', placeholder: s.objective.kind === 'business' ? '200k ads' : '45k lunch', autocomplete: 'off', enterKeyHint: 'done' })),
+      h('label', {}, h('b', {}, 'Add spending'), h('input', { class: 'large', name: 'quick', placeholder: '45k lunch', autocomplete: 'off', enterKeyHint: 'done' })),
       h('button', { type: 'submit', class: 'main', 'aria-label': 'Add' }, icon('arrow'))),
     h('div', { class: 'chips' },
-      state.favourites.filter((f) => !f.label_id || s.labels.some((l) => l.id === f.label_id)).map((f) => h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, () => saveSpending([quickRow(f.amount, f.name, f.label_id)], { undo: true })) }, `${f.name} ${formatMoney(f.amount)}`)),
+      state.favourites.map((f) => h('button', { type: 'button', onclick: (e) => busy(e.currentTarget, () => saveSpending([quickRow(f.amount, f.name, f.label_id)], { undo: true })) }, `${f.name} ${formatMoney(f.amount)}`)),
       h('button', { type: 'button', onclick: favouritesSheet }, state.favourites.length ? 'Edit favourites' : 'Add a favourite')),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'grow', onclick: () => files.click() }, 'Scan image'),
@@ -107,28 +91,7 @@ function spendingView() {
     due.length > 0 && h('div', { class: 'notice between' },
       h('span', {}, `Time to restock: ${due.map((x) => x.name).join(', ')}`),
       h('button', { type: 'button', class: 'link', onclick: () => go('supplies') }, 'See')),
-    h('div', { class: 'section month' },
-      h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous month', onclick: () => moveMonth(-1) }, icon('back')),
-      h('h2', {}, formatDay(month, { month: 'long', year: 'numeric' })),
-      h('button', { type: 'button', class: 'icon', 'aria-label': 'Next month', disabled: isNow, onclick: () => moveMonth(1) }, icon('arrow'))),
-    h('div', { class: 'halves' },
-      isNow && goal !== null && figure(week > goal ? 'Over this week' : 'Left this week', formatMoney(Math.abs(goal - week)), week > goal ? 'over' : ''),
-      isNow && m.left !== null && figure(m.left < 0 ? `Over in ${name}` : `Left in ${name}`, formatMoney(Math.abs(m.left)), m.left < 0 ? 'over' : ''),
-      (!isNow || goal === null || m.left === null) && figure(`Spent in ${name}`, formatMoney(m.spent)),
-      !isNow && m.saved > 0 && figure('Set aside', formatMoney(m.saved))),
-    isNow && s.objective.monthly_amount === null && h('button', { type: 'button', class: 'link', onclick: () => go('budget') }, 'Set a monthly budget'),
-    filters.length > 1 && h('div', { class: 'chips filters', role: 'group', 'aria-label': 'Filter by wallet' }, pick(null, 'All'), filters.map(([id, text]) => pick(id, text))),
-    shown.length === 0 && h('p', { class: 'empty' }, filter ? 'Nothing in this wallet this month.' : isNow ? 'No spending yet this month. Try typing “45k lunch” above.' : 'No spending in this month.'),
-    days.map((day) => {
-      const list = shown.filter((r) => r.spent_on === day);
-      return [
-        section(day === today() ? 'Today' : day === addDays(today(), -1) ? 'Yesterday' : formatDay(day), formatMoney(sum(s.spent(list)))),
-        h('ul', { class: 'list' }, list.map((r) => ruled({
-          name: r.shop || r.note || labelName(r.label_id), right: formatMoney(r.amount), onclick: () => spendingSheet(r),
-          sub: [s.wallet(r)?.name, labelName(r.label_id), r.shop && r.note].filter(Boolean).join(', '),
-        }))),
-      ];
-    }),
+    outList(spendingSheet, moveMonth),
   ];
 }
 
@@ -171,7 +134,9 @@ function spendingSheet(row, preset) {
   field('Shop or person', h('input', { name: 'shop', maxLength: 120, value: row?.shop ?? '', oninput: guess })),
   field('Note', h('input', { name: 'note', maxLength: 500, value: row?.note ?? '', oninput: guess })),
   h('label', { class: 'check', hidden: Boolean(row) }, h('input', { type: 'checkbox', name: 'favourite' }), 'Also save as a favourite'),
+  row && matchLine(rowOf(row)),
   row && h('p', { class: 'hint' }, `Added ${new Date(row.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}, ${state.movements.some((m) => m.id === row.id) ? 'from a phone notification' : { manual: 'by hand', quick: 'with quick add', image: 'from an image' }[row.source]}.`),
+  row && state.movements.some((m) => m.id === row.id && m.bank) && h('button', { type: 'button', class: 'link', onclick: () => movementSheet(rowOf(row)) }, 'This was my own transfer'),
   h('div', { class: 'actions' },
     row && h('button', { type: 'button', class: 'danger', onclick: (e) => confirmDelete(e.currentTarget, async () => { await db.remove('spendings', row.id); closeSheet(); await refresh(); toast('Deleted.'); }) }, 'Delete'),
     h('button', { type: 'submit', class: 'main' }, 'Save'))));
@@ -469,7 +434,7 @@ function authView(mode = 'login', message = '') {
 
 // ---------- Navigation ----------
 
-const VIEWS = { spending: ['Spending', spendingView], budget: ['Budget', () => budgetView((label) => spendingSheet(undefined, label))], report: ['Report', reportView], money: ['Money', () => moneyView(spendingSheet, moveMonth)], supplies: ['Supplies', suppliesView] };
+const VIEWS = { out: ['Money out', moneyOutView], in: ['Money in', () => moneyInView(moveMonth)], budget: ['Budget', () => budgetView((label) => spendingSheet(undefined, label))], report: ['Report', reportView], supplies: ['Supplies', suppliesView] };
 
 function go(tab) {
   Object.assign(state, { tab, wallet: null });

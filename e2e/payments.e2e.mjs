@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { moneyList } from '../public/js/payments.js';
+import { balancesOf, moneyList } from '../public/js/payments.js';
 
 const LAB = process.argv[2];
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -115,7 +115,7 @@ const group = (title, list) => Object.entries(list).forEach(([name, test]) => sc
 group('One payment', {
   'A Techcombank payment is saved, shown and linked': async (p) => {
     await p.tcb(-45000, 955000, 'an trua'); assert.match(texts(p.read()), /✅ 45\.000đ · an trua[\s\S]*Số dư/);
-    assert.equal(p.spending(), '45000 an trua'); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [0, 45000, []]); assert.equal(m.rows[0].status, 'In your spending');
+    assert.equal(p.spending(), '45000 an trua'); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [0, 45000, []]); assert.deepEqual([m.rows[0].apps, m.rows[0].status], [['Techcombank'], '']);
   },
   'A Grab payment on its own is saved': async (p) => { await p.grab(45000); assert.equal(p.spending(), '45000 GrabFood'); },
   'An MSB payment is saved': async (p) => { await p.msb(-45000, 955000, 'an trua'); assert.equal(p.spending(), '45000 an trua'); },
@@ -127,11 +127,11 @@ group('One payment', {
   },
   'A new amount in the app is shown beside the bank’s amount': async (p) => {
     await p.tcb(-90000, 910000, 'an toi'); sql(`update spendings set amount = 45000 where user_id='${p.id}'`);
-    const m = await p.money(); assert.equal(m.rows[0].status, 'In your spending as 45.000đ'); assert.equal(m.out, 90000);
+    const m = await p.money(); assert.equal(m.rows[0].status, 'Techcombank says 90.000đ'); assert.equal(m.out, 45000);
   },
   'Undo removes the spending but keeps the bank record': async (p) => {
     await p.tcb(-45000, 955000, 'an trua'); await p.press('Undo'); assert.equal(p.spending(), '');
-    const m = await p.money(); assert.equal(m.out, 45000); assert.equal(m.rows[0].status, 'Removed from your spending'); assert.deepEqual(m.check, []);
+    const m = await p.money(); assert.equal(m.out, 0); assert.equal(m.rows[0].status, 'Removed from your spending'); assert.deepEqual(m.check, []);
   },
 });
 
@@ -156,7 +156,7 @@ group('One payment, two apps', {
     await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.grab(45000); p.age('2 hours'); await p.tcb(-45000, 910000, 'THANH TOAN QUA MOCA'); await p.grab(45000);
     assert.equal(p.spending(), '45000 GrabFood, 45000 GrabFood');
   },
-  'Removed, then the second app arrives: stays removed': async (p) => { await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Undo'); await p.grab(45000); assert.equal(p.spending(), ''); assert.equal((await p.money()).out, 45000); },
+  'Removed, then the second app arrives: stays removed': async (p) => { await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Undo'); await p.grab(45000); assert.equal(p.spending(), ''); assert.equal((await p.money()).out, 0); },
   'Label changed before Grab arrives: the choice stays': async (p) => {
     await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Change label'); await p.press('Food & drink'); await p.grab(45000);
     assert.equal(sql(`select l.name from spendings s join labels l on l.id = s.label_id where s.user_id='${p.id}'`), 'Food & drink');
@@ -181,11 +181,26 @@ group('Typed by hand as well', {
 
 group('Money in', {
   'Money in is listed, never spending': async (p) => { await p.tcb(500000, 1500000, 'NGUYEN VAN A chuyen tien'); assert.match(texts(p.read()), /500\.000đ came into Techcombank/); assert.equal(p.spending(), ''); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [500000, 0, []]); },
-  'A refund points at the spending, which can be removed': async (p) => { await p.tcb(-45000, 955000, 'QR COM TAM'); await p.tcb(45000, 1000000, 'hoan tien'); assert.match(texts(p.read()), /refund/); await p.press('Remove spending'); assert.equal(p.spending(), ''); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [45000, 45000, []]); },
+  'A refund points at the spending, which can be removed': async (p) => { await p.tcb(-45000, 955000, 'QR COM TAM'); await p.tcb(45000, 1000000, 'hoan tien'); assert.match(texts(p.read()), /refund/); await p.press('Remove spending'); assert.equal(p.spending(), ''); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [45000, 0, []]); },
   'A refund for a cancelled order is money in': async (p) => { await p.tcb(45000, 1045000, 'HOAN TIEN DON HANG DA HUY'); assert.equal((await p.money()).in, 45000); },
-  'Own transfer, out then in: offers to remove it': async (p) => { await p.tcb(-300000, 700000, 'chuyen tien'); await p.msb(300000, 800000, 'chuyen tien'); await p.press('Remove spending'); assert.equal(p.spending(), ''); },
-  'Own transfer, in then out: asks before saving': async (p) => { await p.msb(300000, 800000, 'chuyen tien'); await p.tcb(-300000, 700000, 'chuyen tien'); assert.match(texts(p.read()), /just came into MSB/); await p.press('No'); assert.equal(p.spending(), ''); assert.deepEqual((await p.money()).check, []); },
   'A MoMo top-up asks first, and the payment from MoMo is counted once': async (p) => { await p.tcb(-300000, 700000, 'NAP TIEN VAO VI MOMO'); assert.match(texts(p.read()), /e-wallet/); await p.press('No'); await p.notify('MoMo', 'Thanh toán thành công', 'Bạn đã thanh toán 60.000đ cho QUAN AN'); assert.equal(p.spending(), '60000 MoMo'); assert.deepEqual((await p.money()).check, []); },
+});
+
+const isTransfer = async (p, name = 'Techcombank to MSB') => { assert.equal(p.spending(), ''); const m = await p.money(); assert.deepEqual([m.in, m.out, m.check, m.rows.map((r) => [r.type, r.name])], [0, 0, [], [['transfer', name]]]); };
+group('Transfers between own accounts', {
+  'Out first, then in: neither spending nor money in': async (p) => { await p.tcb(-300000, 700000, 'chuyen tien'); await p.msb(300000, 800000, 'chuyen tien'); assert.match(texts(p.read()), /moved from Techcombank to MSB[\s\S]*Your own transfer, not counted/); await isTransfer(p); },
+  'In first, then out': async (p) => { await p.msb(300000, 800000, 'chuyen tien'); await p.tcb(-300000, 700000, 'chuyen tien'); assert.match(texts(p.read()), /moved from Techcombank to MSB/); await isTransfer(p); },
+  'Both at the same moment, from MSB': async (p) => { await Promise.all([p.msb(-300000, 800000, 'ck'), p.tcb(300000, 1300000, 'ck')]); await isTransfer(p, 'MSB to Techcombank'); },
+  'An older spending of the same amount doesn’t confuse it': async (p) => { await p.say('5k coffee'); p.age('5 hours'); await p.msb(5000, 105000, 'Test'); await p.tcb(-5000, 95000, 'Test'); assert.equal(p.spending(), '5000 coffee'); assert.deepEqual([(await p.money()).in, (await p.money()).out], [0, 5000]); },
+  'Only one side arrives, and names the other account': async (p) => { await p.msb(-1000, 500000, 'nuoc'); await p.press('Undo'); await p.tcb(-300000, 700000, 'CHUYEN DEN TK 9990001113789'); assert.match(texts(p.read()), /moved from Techcombank to your other account/); assert.equal(p.spending(), ''); await p.msb(300000, 800000, 'x'); assert.deepEqual((await p.money()).rows.filter((r) => r.type === 'transfer').map((r) => r.name), ['Techcombank to MSB']); },
+  'Only one side arrives, with no hint: one tap': async (p) => { await p.tcb(-300000, 700000, 'NGUYEN VAN A chuyen tien'); await p.press('My own transfer'); await isTransfer(p, 'Techcombank to your account'); },
+  'Only money in arrives, with no hint: one tap': async (p) => { await p.msb(300000, 800000, 'chuyen tien'); await p.press('My own transfer'); await isTransfer(p, 'Your account to MSB'); },
+  'The other side comes 3 hours later: asked, then one tap': async (p) => { await p.tcb(-300000, 700000, 'chuyen tien'); p.age('3 hours'); await p.msb(300000, 800000, 'chuyen tien'); assert.match(texts(p.read()), /same amount the other way/); assert.equal(p.spending(), '300000 chuyen tien'); await p.press('My own transfer'); await isTransfer(p); },
+  'Not a transfer after all: one tap brings both back': async (p) => { await p.tcb(-300000, 700000, 'tien nha'); await p.msb(300000, 800000, 'luong'); await p.press('Not a transfer'); await p.press('Not a transfer'); assert.equal(p.spending(), '300000 tien nha'); const m = await p.money(); assert.deepEqual([m.in, m.out], [300000, 300000]); },
+  'Two transfers of the same amount': async (p) => { await p.tcb(-300000, 700000, 'a'); await p.msb(300000, 800000, 'a'); await p.tcb(-300000, 400000, 'b'); await p.msb(300000, 1100000, 'b'); assert.equal(p.spending(), ''); assert.equal((await p.money()).rows.length, 2); },
+  'Between two accounts at one bank': async (p) => { await p.tcb(-300000, 700000, 'a'); await p.tcb(300000, 900000, 'a', '19000000005678'); await isTransfer(p, 'Techcombank to Techcombank'); },
+  'What you have is the sum of the newest balances': async (p) => { await p.tcb(-300000, 700000, 'a'); await p.msb(300000, 800000, 'a'); await p.tcb(-50000, 650000, 'an'); const b = balancesOf((await p.get('balances'))[1]); assert.deepEqual([b.total, b.accounts.length], [1450000, 2]); },
+  'Nobody can mark another person’s payment': async (p) => { const other = person(); await p.tcb(-300000, 700000, 'a'); const id = sql(`select id from payments where user_id = '${p.id}'`); await fetch('http://127.0.0.1:3001/rpc/mark_transfer', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${sign({ role: 'authenticated', sub: other.id })}` }, body: JSON.stringify({ p_id: id, p_on: true, p_user: p.id }) }); assert.equal(p.spending(), '300000 a'); assert.equal((await other.get('balances'))[1].length, 0); },
 });
 
 group('Missed, late and repeated notifications', {
@@ -199,6 +214,18 @@ group('Missed, late and repeated notifications', {
   'Two missing and saved as one, then one arrives: only the rest stays': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-10000, 938000, 'd'); await wait(GAP_WAIT + 300); await p.press('Save it as spending'); await p.tcb(-32000, 958000, 'b'); assert.equal((await p.money()).check.length, 1); await p.press('Keep only the rest'); const m = await p.money(); assert.deepEqual([m.out, m.check], [62000, []]); },
   'Arriving in the wrong order: no warning': async (p) => { await p.tcb(-10000, 990000, 'a'); await p.tcb(-3000, 984000, 'd'); await p.tcb(-1000, 989000, 'b'); await p.tcb(-2000, 987000, 'c'); await wait(GAP_WAIT + 300); assert.doesNotMatch(texts(p.read()), /without a notification/); assert.deepEqual((await p.money()).check, []); },
   'Five at the same moment: all saved, no warning': async (p) => { await p.tcb(-1000, 999000, 'z'); await Promise.all([1, 2, 3, 4, 5].map((i) => p.tcb(-1000, 999000 - i * 1000, `n${i}`))); await wait(GAP_WAIT + 300); assert.equal((await p.money()).out, 6000); assert.doesNotMatch(texts(p.read()), /without a notification/); },
+  'Every order that five notifications can arrive in, with a refund among them': async (p) => {
+    const moves = [[-1000, 999000], [-7000, 992000], [7000, 999000], [-2000, 997000], [-3000, 994000]];
+    const orders = (list) => (list.length < 2 ? [list] : list.flatMap((x, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [x, ...rest])));
+    const wrong = sql(`create temp table bad (o text); do $$ declare o int[]; m bigint[] := '{${moves.map((m) => m[0])}}'; b bigint[] := '{${moves.map((m) => m[1])}}'; i int; begin
+      foreach o slice 1 in array array[${orders([1, 2, 3, 4, 5]).map((o) => `[${o}]`)}] loop
+        delete from public.payments where user_id = '${p.id}'; delete from public.spendings where user_id = '${p.id}';
+        perform public.log_payment('${p.id}', 'techcombank', false, 500, 'f0', '{}', false, false, 'z', null, null, current_date, 1000000, '1234', true);
+        foreach i in array o loop perform public.log_payment('${p.id}', 'techcombank', m[i] > 0, abs(m[i]), 'f' || i, '{}', false, false, 'n', null, null, current_date, b[i], '1234', true); end loop;
+        if exists (select from public.payments where user_id = '${p.id}' and gap <> 0) or (select balance from public.payments where user_id = '${p.id}' order by placed_at desc limit 1) <> 994000 then insert into bad values (o::text); end if;
+      end loop; end $$; select count(*) || ' ' || coalesce(min(o), '') from bad`);
+    assert.equal(wrong, '0');
+  },
   'The same notification sent twice: counted once': async (p) => { await p.tcb(-45000, 955000, 'a'); await p.tcb(-45000, 955000, 'a'); await p.grab(20000); await p.grab(20000); assert.equal((await p.money()).out, 65000); },
   'Two real payments with the same text: counted twice': async (p) => { await p.tcb(-5000, 995000, 'gui xe'); await p.tcb(-5000, 990000, 'gui xe'); assert.equal((await p.money()).out, 10000); },
   'Two accounts at one bank don’t disturb each other': async (p) => { await p.tcb(-5000, 995000, 'a'); await p.tcb(-5000, 95000, 'b', '19000000005678'); await p.tcb(-5000, 990000, 'c'); await wait(GAP_WAIT + 300); assert.doesNotMatch(texts(p.read()), /without/); },
@@ -235,25 +262,44 @@ group('Privacy and totals', {
   'The full text is not in the database or the logs': async (p) => { await p.tcb(-45000, 955000, 'an trua APPCODE 424242'); assert.equal(sql(`select count(*) from payments t where t::text ~ '424242|19000000001234|Tài khoản'`), '0'); assert.doesNotMatch(logs, /424242|19000000001234/); },
 });
 
-group('The Money page in a browser', {
-  'Rows, filters, and opening a spending, at 360 px, light and dark': async (p) => {
-    await p.tcb(500000, 1500000, 'NGUYEN VAN A <b>luong</b>'); await p.tcb(-45000, 1455000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.tcb(-10000, 1413000, 'gui xe'); await p.say('10k gui xe');
+group('The app in a browser', {
+  'Money out and Money in, at 360 px, light and dark': async (p) => {
+    await p.tcb(12000000, 15000000, 'CONG TY ABC <b>luong</b>'); await p.msb(-1000, 2000000, 'phi'); await p.press('Undo');
+    await p.tcb(-3000000, 12000000, 'chuyen tien'); await p.msb(3000000, 5000000, 'chuyen tien');
+    await p.tcb(-45000, 11955000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.tcb(-10000, 11913000, 'gui xe'); await p.say('200k lunch for business'); await p.say('20k banh mi');
     const { chromium } = createRequire('/')('playwright');
     const browser = await chromium.launch();
     try {
       for (const colorScheme of ['light', 'dark']) {
-        const context = await browser.newContext({ viewport: { width: 360, height: 800 }, colorScheme, timezoneId: 'Asia/Ho_Chi_Minh', deviceScaleFactor: 2 });
+        const context = await browser.newContext({ viewport: { width: 360, height: 780 }, colorScheme, timezoneId: 'Asia/Ho_Chi_Minh', deviceScaleFactor: 2 });
         await context.addInitScript(([token, id]) => localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 99999999, expires_at: 9999999999, user: { id, email: 'a@example.com' } })), [sign({ role: 'authenticated', sub: p.id, exp: 9999999999 }), p.id]);
         const page = await context.newPage(); const errors = [];
+        page.setDefaultTimeout(8000);
         page.on('console', (m) => m.type() === 'error' && errors.push(m.text())); page.on('pageerror', (e) => errors.push(String(e)));
-        await page.goto('http://localhost:4173'); await page.getByRole('button', { name: 'Money', exact: true }).click();
-        await page.getByText('NGUYEN VAN A <b>luong</b>').waitFor();
-        await page.screenshot({ path: `${LAB}/money-${colorScheme}.png` });
-        assert.deepEqual(await page.locator('.halves .figure').allTextContents(), ['500.000đ', '97.000đ']);
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-        await page.getByRole('button', { name: 'To check (2)' }).click(); assert.equal(await page.locator('main .list li').count(), 2);
-        await page.getByRole('button', { name: 'In', exact: true }).click(); assert.equal(await page.locator('main .list li').count(), 1);
-        await page.getByRole('button', { name: 'All', exact: true }).click(); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.getByText('from a phone notification').waitFor();
+        const tap = (name) => page.getByRole('button', { name, exact: true }).click();
+        const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        const rows = page.locator('main .list > li');
+        const shot = async (name) => { await page.evaluate(() => { document.querySelector('#tabs').style.position = 'static'; const t = document.querySelector('#toast'); if (t.matches(':popover-open')) t.hidePopover(); }); await page.screenshot({ path: `${LAB}/${name}-${colorScheme}.png`, fullPage: true }); await page.evaluate(() => { document.querySelector('#tabs').style.position = ''; }); };
+        await page.goto('http://localhost:4173'); await page.getByText('Matches Techcombank and Grab').waitFor();
+        await fits(); await shot('out');
+        assert.deepEqual(await page.locator('.halves .figure').allTextContents(), ['275.000đ', '2 of 4']);
+        assert.equal(await page.locator('.tag.business').count(), 1);
+        await tap('Business'); assert.equal(await rows.count(), 1); await shot('out-business');
+        await page.getByRole('button', { name: /^To check/ }).click(); assert.equal(await rows.count(), 1);
+        await tap('Not counted'); assert.equal(await rows.count(), 2);
+        await tap('All'); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.locator('#sheet').getByText('Matches Techcombank and Grab').waitFor(); await tap('Close');
+        if (colorScheme === 'light') { // typed in the app, then a bank payment marked as a transfer and back
+          await page.getByRole('textbox').first().fill('30k ads for business'); await tap('Add'); await page.getByText('Saved 30.000đ.').waitFor(); assert.equal(await page.locator('.tag.business').count(), 2);
+          await page.getByRole('button', { name: /gui xe/ }).click(); await tap('This was my own transfer'); await page.locator('#sheet').getByRole('button', { name: 'This was my own transfer' }).click(); await page.getByText('Marked as your own').waitFor();
+          assert.equal(await page.getByRole('button', { name: /gui xe/ }).count(), 0);
+          await tap('Money in'); await page.getByRole('button', { name: /Techcombank to your account/ }).click(); await tap('This wasn’t a transfer'); await page.getByText('No longer a transfer.').waitFor();
+          sql(`delete from spendings where user_id = '${p.id}' and note like '%ads%'`);
+        }
+        await tap('Money in'); await page.getByText('CONG TY ABC <b>luong</b>').waitFor(); await fits(); await shot('in');
+        assert.equal(await page.locator('main .big').textContent(), '16.913.000đ');
+        assert.equal(await page.locator('.halves .figure').first().textContent(), '12.000.000đ');
+        for (const tab of ['Budget', 'Report', 'Supplies']) { await tap(tab); await fits(); }
+        await tap('Money in'); await tap('Previous month'); await page.getByText('No money in this month.').waitFor();
         assert.deepEqual(errors, []);
         await context.close();
       }

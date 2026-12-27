@@ -48,6 +48,8 @@ function bankState(words) {
   return {
     balance: balance ? toNumber(balance[2]) * (balance[1] ? -1 : 1) : null,
     account: account ? account[1].replace(/\D/g, '').slice(-4) : null,
+    // Other account numbers, which can show a transfer between own accounts.
+    mentions: [...words.matchAll(/(?<![\p{L}\d.*\/:-])\d{8,16}(?![\p{L}\d.*\/:-])/gu)].map((m) => m[0].slice(-4)).filter((m) => m !== account?.[1].replace(/\D/g, '').slice(-4)),
   };
 }
 
@@ -97,51 +99,80 @@ export function readPayment({ app: source, title, subtitle, text }) {
 }
 
 // Money in and out, newest first. movements come from the database view of that
-// name. spendings adds what was logged by hand. dayOf turns a time into a day.
-// check marks what doesn't match between the notifications and the spending.
-export function moneyList(movements, spendings, dayOf) {
+// name. spendings adds what was logged by hand, and what notifications saved.
+// dayOf turns a time into a day. Each row has:
+//   type      'out', 'in' or 'transfer' (between the person's own accounts)
+//   counted   whether it is in the totals
+//   apps      the apps whose notifications it matches
+//   check     whether the notifications and the spending disagree
+// isAside tells whether a spending is money set aside, which never counts.
+export function moneyList(movements, spendings, dayOf, isAside = () => false) {
   const rows = [];
   const byId = new Map();
-  const counted = new Map();
+  const bySpending = new Map();
+  const all = new Map(movements.map((m) => [m.id, m]));
   const spendingOf = new Map(spendings.map((s) => [s.id, s]));
   // Spending that a late notification counted again.
   const twice = new Set(movements.filter((m) => m.gap_spending && spendingOf.has(m.gap_spending) && spendingOf.get(m.gap_spending).amount !== -m.gap).map((m) => m.gap_spending));
   for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
     const app = appOf(m.app).name;
-    const row = { id: m.id, at: m.created_at, day: dayOf(m.created_at), app, apps: [app] };
+    const row = { id: m.id, movement: m.id, at: m.created_at, day: dayOf(m.created_at), apps: [app], spending: null, counted: false, check: false, status: '' };
     if (m.gap && !m.gap_spending) {
-      rows.push({ ...row, id: `gap-${m.id}`, type: m.gap > 0 ? 'in' : 'out', amount: Math.abs(m.gap), name: 'Missing', status: 'No notification arrived', check: true });
+      rows.push({ ...row, id: `gap-${m.id}`, movement: null, type: m.gap > 0 ? 'in' : 'out', amount: Math.abs(m.gap), name: 'Missing', status: 'No notification arrived', check: true });
+    }
+    if (m.state === 'transfer') {
+      const other = all.get(m.twin);
+      if (byId.has(m.twin)) continue; // listed with its other side
+      const [from, to] = m.incoming ? [other, m] : [m, other];
+      const names = [from, to].map((x) => x && appOf(x.app).name);
+      rows.push(byId.set(m.id, { ...row, apps: names.filter(Boolean), type: 'transfer', amount: m.amount, name: `${names[0] ?? 'Your account'} to ${names[1] ?? 'your account'}`, status: 'Between your accounts' }).get(m.id));
+      continue;
+    }
+    if (m.incoming) {
+      rows.push({ ...row, type: 'in', amount: m.amount, name: m.note || app, counted: true });
+      continue;
     }
     // Two apps announced the same payment, so it is listed once.
-    const first = byId.get(m.twin) ?? (m.spending && counted.get(m.spending.id));
-    if (first && (m.state === 'same' || m.state === 'skipped') && first.type === 'out') {
+    const first = byId.get(m.twin) ?? (m.spending && bySpending.get(m.spending.id));
+    if (first?.type === 'out' && (m.state === 'same' || m.state === 'skipped')) {
       if (!first.apps.includes(app)) first.apps.push(app);
       continue;
     }
-    const spending = m.spending;
-    const type = m.state === 'in' ? 'in' : 'out';
-    const status = type === 'in' ? ''
-      : spending ? (spending.amount === m.amount ? 'In your spending' : `In your spending as ${formatMoney(spending.amount)}`)
+    const s = m.spending;
+    const status = s ? (s.amount === m.amount ? '' : `${app} says ${formatMoney(m.amount)}`)
       : m.state === 'asked' ? 'Answer in Telegram'
       : m.state === 'skipped' ? 'Not counted, as you answered' : 'Removed from your spending';
-    const full = { ...row, type, amount: m.amount, name: spending?.shop || spending?.note || m.note || app, spending, status, check: type === 'out' && (spending ? spending.amount !== m.amount : m.state === 'asked') };
+    // It keeps the day the person chose for it.
+    const full = { ...row, day: s?.spent_on ?? row.day, type: 'out', amount: s?.amount ?? m.amount, name: s?.shop || s?.note || m.note || app, spending: s, counted: Boolean(s), status, check: s ? s.amount !== m.amount : m.state === 'asked' };
     rows.push(full);
     byId.set(m.id, full);
-    if (spending) counted.set(spending.id, full);
+    if (s) bySpending.set(s.id, full);
   }
-  const known = new Set(movements.map((m) => m.spending?.id));
   const answered = new Set(movements.flatMap((m) => [m.twin, m.gap_spending]));
   // The same amount, logged by hand soon after its notification was saved.
   const repeated = (s) => !answered.has(s.id) && movements.some((m) => m.state === 'saved' && !m.twin && m.spending && m.amount === s.amount && dayOf(m.created_at) === s.spent_on
     && new Date(s.created_at) > new Date(m.created_at) && new Date(s.created_at) - new Date(m.created_at) < 2 * 3600e3);
   for (const s of spendings) {
-    if (known.has(s.id)) continue;
+    if (bySpending.has(s.id)) continue;
     const check = twice.has(s.id) || repeated(s);
-    rows.push({ id: s.id, at: s.created_at, day: s.spent_on, app: null, apps: [], type: 'out', amount: s.amount, name: s.shop || s.note, spending: s, status: check ? 'Logged by you, may be counted twice' : 'Logged by you', check });
+    rows.push({ id: s.id, movement: null, at: s.created_at, day: s.spent_on, apps: [], type: 'out', amount: s.amount, name: s.shop || s.note, spending: s, counted: true, status: check ? 'May be counted twice' : '', check });
   }
   // Rows of one day keep the bank's order, which can differ from the arrival.
   const order = new Map(rows.map((r, i) => [r, i]));
-  rows.sort((a, b) => (a.day === b.day ? (a.app && b.app ? order.get(b) - order.get(a) : a.at < b.at ? 1 : -1) : a.day < b.day ? 1 : -1));
-  const total = (type) => rows.filter((r) => r.type === type).reduce((sum, r) => sum + r.amount, 0);
+  rows.sort((a, b) => (a.day === b.day ? (a.apps.length && b.apps.length ? order.get(b) - order.get(a) : a.at < b.at ? 1 : -1) : a.day < b.day ? 1 : -1));
+  for (const r of rows) {
+    if (r.spending && isAside(r.spending)) Object.assign(r, { counted: false, aside: true, status: r.status || 'Set aside' });
+  }
+  const total = (type) => rows.filter((r) => r.type === type && r.counted).reduce((sum, r) => sum + r.amount, 0);
   return { rows, in: total('in'), out: total('out') };
+}
+
+// The newest balance of each bank account, and what they add up to.
+export function balancesOf(movements) {
+  const newest = new Map();
+  for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
+    if (m.balance !== null && m.balance !== undefined) newest.set(`${m.app} ${m.account}`, { name: `${appOf(m.app).name}${m.account ? ` …${m.account}` : ''}`, balance: m.balance, at: m.created_at });
+  }
+  const accounts = [...newest.values()].sort((a, b) => b.balance - a.balance);
+  return { accounts, total: accounts.reduce((sum, a) => sum + a.balance, 0) };
 }
