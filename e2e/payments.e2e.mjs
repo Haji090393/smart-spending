@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { balancesOf, moneyList } from '../public/js/payments.js';
 
@@ -20,6 +21,10 @@ const sql = (query) => execFileSync('psql', ['-h', '/tmp', '-p', '5544', '-U', '
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const vietnamDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(date);
 const GAP_WAIT = 400;
+const CLOCK = `${LAB}/clock`;
+// Moves the bot's clock to this moment, or back to the real time.
+const botClock = (at) => writeFileSync(CLOCK, String(at ? Date.parse(at) - Date.now() : 0));
+botClock();
 
 // ---------- Stand-ins ----------
 const sent = []; // what the bot sent to Telegram
@@ -52,7 +57,7 @@ const run = (command, args, env, cwd = LAB) => {
 };
 const children = [
   run('./postgrest', [], { PGRST_DB_URI: 'postgres://postgres@127.0.0.1:5544/lab', PGRST_DB_SCHEMAS: 'public', PGRST_DB_ANON_ROLE: 'anon', PGRST_JWT_SECRET: SECRET, PGRST_SERVER_PORT: '3001' }),
-  run('./node_modules/.bin/deno', ['run', '-A', '--no-lock', '--node-modules-dir=none', `${REPO}supabase/functions/telegram/index.ts`], { GAP_WAIT_MS: String(GAP_WAIT), TELEGRAM_BOT_TOKEN: 'T', TELEGRAM_API: 'http://127.0.0.1:3002', SUPABASE_URL: 'http://127.0.0.1:3002', SUPABASE_SERVICE_ROLE_KEY: sign({ role: 'service_role' }) }),
+  run('./node_modules/.bin/deno', ['run', '-A', '--no-lock', '--node-modules-dir=none', `${REPO}e2e/bot.mjs`], { CLOCK, GAP_WAIT_MS: String(GAP_WAIT), TELEGRAM_BOT_TOKEN: 'T', TELEGRAM_API: 'http://127.0.0.1:3002', SUPABASE_URL: 'http://127.0.0.1:3002', SUPABASE_SERVICE_ROLE_KEY: sign({ role: 'service_role' }) }),
   run('node', ['scripts/serve.mjs'], { SUPABASE_URL: 'http://127.0.0.1:3002', SUPABASE_KEY: 'anon', PORT: '4173' }, REPO),
 ];
 const BOT = 'http://127.0.0.1:8000/telegram';
@@ -71,7 +76,7 @@ function person() {
     insert into objectives (user_id, kind, position) values ('${id}', 'personal', 0), ('${id}', 'business', 1);
     insert into wallets (user_id, objective_id, name) select '${id}', id, 'Essentials' from objectives where user_id = '${id}' and kind = 'personal';
     insert into wallets (user_id, objective_id, name) select '${id}', id, 'Operations' from objectives where user_id = '${id}' and kind = 'business';
-    insert into labels (user_id, wallet_id, name) select '${id}', id, l from wallets, unnest(array['Food & drink', 'Transport']) l where user_id = '${id}' and name = 'Essentials';
+    insert into labels (user_id, wallet_id, name) select '${id}', id, l from wallets, unnest(array['Eating out', 'Transport']) l where user_id = '${id}' and name = 'Essentials';
     insert into labels (user_id, wallet_id, name) select '${id}', id, 'Meals' from wallets where user_id = '${id}' and name = 'Operations'`);
   const telegram = (update) => fetch(BOT, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': sha('T:webhook') }, body: JSON.stringify(update) });
   const me = {
@@ -121,8 +126,8 @@ group('One payment', {
   'An MSB payment is saved': async (p) => { await p.msb(-45000, 955000, 'an trua'); assert.equal(p.spending(), '45000 an trua'); },
   'A Be ride whose text can’t be read is shown, not saved': async (p) => { await p.notify('Be', 'Chuyến đi hoàn tất', 'Tổng cộng 52.000đ'); assert.match(texts(p.read()), /can't read[\s\S]*52\.000đ/); assert.equal(p.spending(), ''); },
   'Changing the label keeps the link, and is remembered': async (p) => {
-    await p.tcb(-45000, 955000, 'zzz'); await p.press('Food & drink'); let m = await p.money(); assert.deepEqual([m.out, m.check], [45000, []]);
-    await p.tcb(-45000, 910000, 'zzz'); assert.match(texts(p.read()), /Essentials · Food & drink[\s\S]*Số dư: VND 910,000|Số dư: VND 910,000/);
+    await p.tcb(-45000, 955000, 'zzz'); await p.press('Eating out'); let m = await p.money(); assert.deepEqual([m.out, m.check], [45000, []]);
+    await p.tcb(-45000, 910000, 'zzz'); assert.match(texts(p.read()), /Essentials · Eating out[\s\S]*Số dư: VND 910,000|Số dư: VND 910,000/);
     assert.equal(sql(`select count(*) from spendings where user_id='${p.id}' and label_id is not null`), '2');
   },
   'A new amount in the app is shown beside the bank’s amount': async (p) => {
@@ -158,8 +163,8 @@ group('One payment, two apps', {
   },
   'Removed, then the second app arrives: stays removed': async (p) => { await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Undo'); await p.grab(45000); assert.equal(p.spending(), ''); assert.equal((await p.money()).out, 0); },
   'Label changed before Grab arrives: the choice stays': async (p) => {
-    await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Change label'); await p.press('Food & drink'); await p.grab(45000);
-    assert.equal(sql(`select l.name from spendings s join labels l on l.id = s.label_id where s.user_id='${p.id}'`), 'Food & drink');
+    await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await p.press('Change label'); await p.press('Eating out'); await p.grab(45000);
+    assert.equal(sql(`select l.name from spendings s join labels l on l.id = s.label_id where s.user_id='${p.id}'`), 'Eating out');
   },
 });
 
@@ -258,8 +263,118 @@ group('Privacy and totals', {
   'Two people with the same payment never mix': async (p) => { const other = person(); await p.tcb(-45000, 955000, 'THANH TOAN QUA MOCA'); await other.grab(45000); assert.equal(p.spending(), '45000 Grab'); assert.equal(other.spending(), '45000 GrabFood'); assert.equal((await p.get('movements?select=id'))[1].length, 1); },
   'The app can’t read keys or change bank records': async (p) => { await p.tcb(-45000, 955000, 'a'); assert.equal((await p.get('payment_keys'))[0], 403); assert.equal((await p.get('payments?select=fingerprint'))[0], 403); const r = await fetch(`http://127.0.0.1:3001/payments?user_id=eq.${p.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${sign({ role: 'authenticated', sub: p.id })}` } }); assert.equal(r.status, 403); },
   'Today’s total, the /money list and the Money page agree': async (p) => { await p.tcb(500000, 1500000, 'luong'); await p.tcb(-45000, 1455000, 'THANH TOAN QUA MOCA'); await p.grab(45000); await p.say('20k banh mi'); p.read(); await p.say('/today'); assert.match(texts(p.read()), /65\.000đ/); await p.say('/money'); const t = texts(p.read()); assert.match(t, /In: 500\.000đ\nOut: 65\.000đ/); const m = await p.money(); assert.deepEqual([m.in, m.out], [500000, 65000]); },
-  'A limit crossed by a notification warns at once': async (p) => { sql(`update labels set monthly_limit = 100000 where user_id='${p.id}' and name = 'Food & drink'`); await p.say('10k lunch'); await p.tcb(-95000, 905000, 'lunch'); assert.match(texts(p.read()), /over its limit/); },
+  'A limit crossed by a notification warns at once': async (p) => { sql(`update labels set monthly_limit = 100000 where user_id='${p.id}' and name = 'Eating out'`); await p.say('10k lunch'); await p.tcb(-95000, 905000, 'lunch'); assert.match(texts(p.read()), /over its limit/); },
   'The full text is not in the database or the logs': async (p) => { await p.tcb(-45000, 955000, 'an trua APPCODE 424242'); assert.equal(sql(`select count(*) from payments t where t::text ~ '424242|19000000001234|Tài khoản'`), '0'); assert.doesNotMatch(logs, /424242|19000000001234/); },
+});
+
+// The suggested wallets with a December budget, for the types and the reminder.
+function planned(p) {
+  sql(`update objectives set monthly_amount = 15000000 where user_id = '${p.id}' and kind = 'personal';
+    update wallets set monthly_amount = 9000000 where user_id = '${p.id}' and name = 'Essentials';
+    insert into wallets (user_id, objective_id, name, kind, giving, monthly_amount, position) select '${p.id}', o.id, w.name, w.kind, w.giving, w.amount, w.pos from objectives o,
+      (values ('Food', 'spend', false, 3000000, 1), ('Wellbeing', 'spend', false, 500000, 2), ('Joy', 'spend', false, 500000, 3), ('Giving', 'spend', true, 500000, 4), ('Safety', 'save', false, 1500000, 5)) w (name, kind, giving, amount, pos) where o.user_id = '${p.id}' and o.kind = 'personal';
+    update labels set wallet_id = (select id from wallets where user_id = '${p.id}' and name = 'Food') where user_id = '${p.id}' and name = 'Eating out';
+    insert into labels (user_id, wallet_id, name, position) select '${p.id}', w.id, l.name, l.pos from wallets w join (values ('Food', 'Groceries', 1), ('Food', 'Cafés & bars', 2), ('Wellbeing', 'Self-care', 3), ('Joy', 'Shopping', 4), ('Joy', 'Fun', 5), ('Giving', 'Gifts', 6), ('Safety', 'Emergency fund', 7)) l (wallet, name, pos) on l.wallet = w.name where w.user_id = '${p.id}';
+    insert into month_budgets (user_id, objective_id, month, monthly_amount, wallets) select '${p.id}', o.id, '2026-12-01', o.monthly_amount, (select jsonb_object_agg(id, monthly_amount) from wallets w where w.objective_id = o.id) from objectives o where o.user_id = '${p.id}' and kind = 'personal'`);
+}
+const cron = async (route) => { const secret = sql("select value from private.config where key = 'cron_secret'"); const r = await fetch(`${BOT}/${route}`, { method: 'POST', headers: { 'x-cron-secret': secret }, body: '{}' }); return r.status; };
+const january = (p) => sql(`select monthly_amount || ' ' || (wallets ->> (select id::text from wallets where user_id = '${p.id}' and name = 'Essentials')) from month_budgets where user_id = '${p.id}' and month = '2027-01-01'`);
+
+group('Types, giving and the budget of a month', {
+  'A treat counts in Giving, and one tap takes it back': async (p) => {
+    planned(p); await p.say('480k lẩu cho bạn'); assert.match(texts(p.read()), /Personal · Giving · Eating out/);
+    await p.press('It was for me'); assert.match(texts(p.read()), /Personal · Food · Eating out/); await p.press('For someone else'); assert.match(texts(p.read()), /Personal · Giving · Eating out/);
+    assert.equal(sql(`select given from spendings where user_id = '${p.id}'`), 't');
+  },
+  'A gift has no such button, and neither has Business': async (p) => { planned(p); await p.say('200k quà cho mẹ'); await p.say('200k lunch for business'); assert.doesNotMatch(JSON.stringify(p.read()), /For someone else|It was for me/); },
+  'A bank payment for a friend: one tap': async (p) => { planned(p); await p.tcb(-300000, 700000, 'QR NHA HANG'); await p.press('For someone else'); assert.match(texts(p.read()), /Giving · Eating out/); await p.press('My own transfer'); await isTransfer(p, 'Techcombank to your account'); },
+  'Asked on the last day at 22:00, once, then kept with a tap': async (p) => {
+    planned(p); await p.say('200k massage'); p.read();
+    try {
+      botClock('2026-12-30T22:00:00+07:00'); assert.equal(await cron('budget'), 200); assert.equal(p.read().length, 0);
+      botClock('2026-12-31T22:00:00+07:00'); await cron('budget'); await cron('budget'); const asked = p.read(); assert.equal(asked.length, 1); assert.match(asked[0].text, /January starts tomorrow[\s\S]*200\.000đ spent in December of 13\.500\.000đ/);
+      botClock('2027-01-01T22:00:00+07:00'); await cron('budget'); assert.match(texts(p.read()), /January has started/);
+      await p.press('Keep the same budget'); assert.match(texts(p.read()), /January has the same budget as December/); assert.equal(january(p), '15000000 9000000');
+      await p.press('Keep the same budget').catch(() => {}); assert.equal(january(p), '15000000 9000000');
+      botClock('2027-01-02T22:00:00+07:00'); await cron('budget'); assert.doesNotMatch(texts(p.read()), /budget\?/);
+    } finally { botClock(); }
+  },
+  'Quiet on the fourth day, and when it is turned off': async (p) => {
+    planned(p);
+    try { botClock('2027-01-04T22:00:00+07:00'); await cron('budget'); sql(`update settings set alert_budget = false where user_id = '${p.id}'`); botClock('2027-01-31T22:00:00+07:00'); await cron('budget'); assert.equal(p.read().length, 0); } finally { botClock(); }
+  },
+  'Only the schedule can ask, and nobody reads another person’s budget': async (p) => { planned(p); assert.equal((await fetch(`${BOT}/budget`, { method: 'POST', body: '{}' })).status, 403); assert.equal((await person().get('month_budgets'))[1].length, 0); assert.equal((await p.get('month_budgets'))[1].length, 1); },
+});
+
+// Opens the app as this person, at a chosen moment.
+async function openApp(browser, p, { width = 360, dark = false, at, path = '' } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 780 }, timezoneId: 'Asia/Ho_Chi_Minh', deviceScaleFactor: 2 });
+  await context.addInitScript(([token, id, theme]) => { localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 99999999, expires_at: 9999999999, user: { id, email: 'a@example.com' } })); localStorage.setItem('theme', localStorage.getItem('theme') ?? theme); }, [sign({ role: 'authenticated', sub: p.id, exp: 9999999999 }), p.id, dark ? 'dark' : 'light']);
+  const page = await context.newPage(); const errors = [];
+  if (at) await page.clock.setFixedTime(new Date(at));
+  page.setDefaultTimeout(8000);
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text())); page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`http://localhost:4173/${path}`);
+  return {
+    page, errors, close: () => context.close(),
+    tap: (name) => page.getByRole('button', { name, exact: true }).first().click(),
+    // The names of what is wider than the page.
+    fits: async () => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('main *, #tabs *')].filter((e) => !e.closest('.sr') && e.getBoundingClientRect().right > innerWidth).map((e) => `${e.className || e.tagName} ${e.textContent.slice(0, 30)}`)), []),
+    shot: async (name, selector) => { await page.evaluate(() => { document.querySelector('#tabs').style.position = 'static'; const t = document.querySelector('#toast'); if (t.matches(':popover-open')) t.hidePopover(); }); const path = `${LAB}/${name}-${dark ? 'dark' : 'light'}.png`; if (selector) await page.screenshot({ path }); else await page.screenshot({ path, fullPage: true }); await page.evaluate(() => { document.querySelector('#tabs').style.position = ''; }); },
+  };
+}
+const inBrowser = async (work) => { const browser = await createRequire('/')('playwright').chromium.launch(); try { await work(browser); } finally { await browser.close(); } };
+
+group('The types and budgets in a browser', {
+  'Details: type, who it was for and objective': (p) => inBrowser(async (browser) => {
+    planned(p); await p.tcb(-480000, 700000, 'lau voi Lan');
+    const { page, errors, tap, fits, shot } = await openApp(browser, p);
+    await page.getByRole('button', { name: /lau voi Lan/ }).click(); await page.getByText('Someone else').click(); await page.getByText(/Counts in Giving, not in Food/).waitFor(); await fits(); await shot('details', '#sheet');
+    await tap('Save'); await page.getByText('Changes saved.').waitFor(); await page.getByText('Giving, Eating out').waitFor(); assert.equal(sql(`select given from spendings where user_id = '${p.id}'`), 't');
+    await page.getByRole('button', { name: /lau voi Lan/ }).click(); await page.locator('#sheet').getByText('Business', { exact: true }).click(); assert.equal(await page.getByText('Someone else').count(), 0); assert.equal(await page.locator('.types [aria-pressed=true]').textContent(), 'Meals'); await tap('Save'); await page.getByText('Changes saved.').waitFor();
+    assert.equal(sql(`select o.kind || ' ' || s.given || ' ' || l.name from spendings s join objectives o on o.id = s.objective_id join labels l on l.id = s.label_id where s.user_id = '${p.id}'`), 'business false Meals');
+    await page.getByRole('textbox').first().fill('300k dinner for friends'); await tap('Add'); await page.getByText(/It counts in Giving/).waitFor();
+    await page.getByRole('textbox').first().click(); await tap('Enter details'); await page.getByLabel('Amount').fill('50k'); await page.getByLabel('Note').fill('gội đầu'); assert.equal(await page.locator('.types [aria-pressed=true]').textContent(), 'Self-care'); await tap('Save'); await page.getByText('Saved 50.000đ.').waitFor();
+    assert.deepEqual(errors, []);
+  }),
+  'The new month: opened from Telegram, set, and December unchanged': (p) => inBrowser(async (browser) => {
+    planned(p); await p.say('3200k nhà hàng'); await p.say('200k massage');
+    const { page, errors, tap, fits, shot } = await openApp(browser, p, { at: '2026-12-31T22:05:00+07:00', path: '#budget' });
+    await page.getByRole('heading', { name: /January budget/ }).waitFor(); assert.equal(await page.getByLabel('To use in January').inputValue(), '15.000.000'); await page.getByText('Over', { exact: true }).waitFor(); await fits(); await shot('january');
+    await tap('More for Food'); await tap('Use this for January'); await page.getByText(/off your wallets first/).waitFor();
+    await tap('Less for Essentials'); await tap('Use this for January'); await page.getByText(/January’s budget is set/).waitFor(); assert.equal(january(p), '15000000 8900000');
+    assert.match(await page.locator('main').textContent(), /Essentials9\.000\.000đ/); await tap('Change January’s budget'); assert.equal(await page.getByLabel('Food, in January').inputValue(), '3.100.000');
+    assert.deepEqual(errors.filter((e) => !e.includes('off your wallets first')), []);
+    const next = await openApp(browser, p, { at: '2027-01-05T09:00:00+07:00' }); await next.tap('Budget'); assert.match(await next.page.locator('main').textContent(), /Essentials8\.900\.000đ/); assert.equal(await next.page.getByText('has no budget yet').count(), 0);
+  }),
+  'The card in the app keeps the same budget with one tap': (p) => inBrowser(async (browser) => {
+    planned(p); const { page, tap, shot } = await openApp(browser, p, { at: '2026-12-31T09:00:00+07:00' }); await page.getByText('January starts tomorrow').waitFor(); await shot('due'); await tap('Keep the same'); await page.getByText(/January has the same budget/).waitFor(); assert.equal(january(p), '15000000 9000000'); assert.equal(await page.getByText('January starts tomorrow').count(), 0);
+  }),
+  'Changing amounts in Budget keeps them for this month on': (p) => inBrowser(async (browser) => {
+    planned(p); const { page, tap } = await openApp(browser, p); await tap('Budget'); await page.getByRole('button', { name: /^Essentials/ }).click(); await tap('Edit wallet'); await page.getByLabel('Monthly amount').fill('8tr'); await tap('Save'); await page.getByText('Saved.').waitFor();
+    assert.match(await page.locator('main').textContent(), /of 8\.000\.000đ/); assert.match(sql(`select wallets::text from month_budgets where user_id = '${p.id}'`), /8000000/);
+  }),
+  'First-time setup, every screen in both colours': (p) => inBrowser(async (browser) => {
+    for (const dark of [false, true]) {
+      sql(`delete from objectives where user_id = '${p.id}'; delete from labels where user_id = '${p.id}'; delete from settings where user_id = '${p.id}'`);
+      const { page, errors, tap, fits, shot, close } = await openApp(browser, p, { dark });
+      await page.getByText('Start setup').waitFor(); await fits(); await shot('setup-1'); await tap('Start setup'); await page.getByText('What are you planning for?').waitFor(); await fits(); await shot('setup-2'); await tap('Continue'); await page.getByLabel('Monthly amount').fill('20tr'); await fits(); await shot('setup-3'); await tap('Continue');
+      await page.getByText('Your 8 wallets').waitFor(); await fits(); await shot('setup-4'); await tap('Use 8 wallets'); await page.getByText('Split your 20.000.000đ').waitFor(); await fits(); await shot('setup-5'); await tap('Continue'); await page.getByText('Set your targets').waitFor(); await fits(); await shot('setup-6'); await tap('Continue');
+      await page.getByText('Log your first spending').waitFor(); await page.getByRole('textbox').fill('300k dinner for friends'); await fits(); await shot('setup-7'); await tap('Save and finish'); await page.getByText('Your wallets are ready.').waitFor();
+      assert.equal(sql(`select (select given from spendings where user_id = '${p.id}' order by created_at desc limit 1) || ' ' || (select monthly_amount from month_budgets where user_id = '${p.id}')`), 'true 20000000'); assert.deepEqual(errors, []); await close();
+    }
+  }),
+  'Every other screen, in both colours': (p) => inBrowser(async (browser) => {
+    planned(p); await p.tcb(-120000, 9000000, 'goi dau'); await p.say('480k lẩu cho bạn'); await p.say('300k ads for business'); await p.say('55k highlands'); await p.say('500k quỹ khẩn cấp'); await p.say('90k grab');
+    for (const dark of [false, true]) {
+      const { page, errors, tap, fits, shot, close } = await openApp(browser, p, { dark });
+      await page.getByText('Giving, Eating out').waitFor(); await fits(); await shot('all-out'); await tap('Personal'); await fits(); await shot('all-personal');
+      for (const tab of ['Budget', 'Report', 'Supplies']) { await tap(tab); await fits(); await shot(`all-${tab.toLowerCase()}`); }
+      await tap('Budget'); await page.getByRole('button', { name: /^Giving/ }).click(); await page.getByText('Paid for other people').waitFor(); await fits(); await shot('all-giving');
+      await tap('Money out'); await tap('Alerts'); await page.getByText('Set the next month’s budget').waitFor(); await shot('all-alerts', '#sheet'); await tap('Close'); await tap('Account'); await page.getByText(dark ? 'Light' : 'Dark', { exact: true }).click();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), dark ? 'light' : 'dark'); await shot('all-account', '#sheet'); assert.deepEqual(errors, []); await close();
+    }
+  }),
 });
 
 group('The app in a browser', {
@@ -271,8 +386,8 @@ group('The app in a browser', {
     const browser = await chromium.launch();
     try {
       for (const colorScheme of ['light', 'dark']) {
-        const context = await browser.newContext({ viewport: { width: 360, height: 780 }, colorScheme, timezoneId: 'Asia/Ho_Chi_Minh', deviceScaleFactor: 2 });
-        await context.addInitScript(([token, id]) => localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 99999999, expires_at: 9999999999, user: { id, email: 'a@example.com' } })), [sign({ role: 'authenticated', sub: p.id, exp: 9999999999 }), p.id]);
+        const context = await browser.newContext({ viewport: { width: 360, height: 780 }, timezoneId: 'Asia/Ho_Chi_Minh', deviceScaleFactor: 2 });
+        await context.addInitScript(([token, id, theme]) => { localStorage.setItem('theme', theme); localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 99999999, expires_at: 9999999999, user: { id, email: 'a@example.com' } })); }, [sign({ role: 'authenticated', sub: p.id, exp: 9999999999 }), p.id, colorScheme]);
         const page = await context.newPage(); const errors = [];
         page.setDefaultTimeout(8000);
         page.on('console', (m) => m.type() === 'error' && errors.push(m.text())); page.on('pageerror', (e) => errors.push(String(e)));
@@ -280,16 +395,16 @@ group('The app in a browser', {
         const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
         const rows = page.locator('main .list > li');
         const shot = async (name) => { await page.evaluate(() => { document.querySelector('#tabs').style.position = 'static'; const t = document.querySelector('#toast'); if (t.matches(':popover-open')) t.hidePopover(); }); await page.screenshot({ path: `${LAB}/${name}-${colorScheme}.png`, fullPage: true }); await page.evaluate(() => { document.querySelector('#tabs').style.position = ''; }); };
-        await page.goto('http://localhost:4173'); await page.getByText('Matches Techcombank and Grab').waitFor();
+        await page.goto('http://localhost:4173'); await page.getByText('Techcombank and Grab').first().waitFor();
         await fits(); await shot('out');
-        assert.deepEqual(await page.locator('.halves .figure').allTextContents(), ['275.000đ', '2 of 4']);
-        assert.equal(await page.locator('.tag.business').count(), 1);
+        assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await page.getByText('2 of 4 with a bank record').waitFor();
+        assert.equal(await page.locator('.tile.business').count(), 1);
         await tap('Business'); assert.equal(await rows.count(), 1); await shot('out-business');
         await page.getByRole('button', { name: /^To check/ }).click(); assert.equal(await rows.count(), 1);
         await tap('Not counted'); assert.equal(await rows.count(), 2);
-        await tap('All'); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.locator('#sheet').getByText('Matches Techcombank and Grab').waitFor(); await tap('Close');
+        await tap('All'); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.locator('#sheet').getByText('Techcombank and Grab').first().waitFor(); await tap('Close');
         if (colorScheme === 'light') { // typed in the app, then a bank payment marked as a transfer and back
-          await page.getByRole('textbox').first().fill('30k ads for business'); await tap('Add'); await page.getByText('Saved 30.000đ.').waitFor(); assert.equal(await page.locator('.tag.business').count(), 2);
+          await page.getByRole('textbox').first().fill('30k ads for business'); await tap('Add'); await page.getByText('Saved 30.000đ.').waitFor(); assert.equal(await page.locator('.tile.business').count(), 2);
           await page.getByRole('button', { name: /gui xe/ }).click(); await tap('This was my own transfer'); await page.locator('#sheet').getByRole('button', { name: 'This was my own transfer' }).click(); await page.getByText('Marked as your own').waitFor();
           assert.equal(await page.getByRole('button', { name: /gui xe/ }).count(), 0);
           await tap('Money in'); await page.getByRole('button', { name: /Techcombank to your account/ }).click(); await tap('This wasn’t a transfer'); await page.getByText('No longer a transfer.').waitFor();
@@ -297,7 +412,7 @@ group('The app in a browser', {
         }
         await tap('Money in'); await page.getByText('CONG TY ABC <b>luong</b>').waitFor(); await fits(); await shot('in');
         assert.equal(await page.locator('main .big').textContent(), '16.913.000đ');
-        assert.equal(await page.locator('.halves .figure').first().textContent(), '12.000.000đ');
+        await page.getByText('12.000.000đ', { exact: true }).first().waitFor();
         for (const tab of ['Budget', 'Report', 'Supplies']) { await tap(tab); await fits(); }
         await tap('Money in'); await tap('Previous month'); await page.getByText('No money in this month.').waitFor();
         assert.deepEqual(errors, []);

@@ -1,5 +1,14 @@
 # Changelog
 
+## New look, types and month budgets (27 December 2026)
+
+- New look: white with pastel pink and round shapes. In every list, the colour of the round picture is the objective and the picture is the type. The app is light, unless Dark or Same as phone is chosen in Account.
+- Personal has a Food wallet with Groceries, Eating out, and Cafés & bars. Health is now Wellbeing, with Self-care, Medical and Fitness. Bills is split into Home bills, Phone and Subscriptions, in Family too. Existing labels are renamed or moved, and keep their spending.
+- A spending can be marked as paid for someone else. It keeps its type and counts in Giving. Words such as "mời bạn" or "dinner for friends" set it, and Telegram has a button for it.
+- "cho" (for) is no longer read as "chợ" (market), so "quà cho mẹ" is a gift.
+- Each month keeps its own budget. At 22:00 on the last day of a month, Telegram asks for the next one, and up to 3 more evenings while it isn't set. The budget can be kept in one tap or changed in the app.
+- Needs migration `0008_types_and_budgets`, then the bot, then the website.
+
 ## Money in and out (27 December 2026)
 
 - The Spending and Money pages are now Money out and Money in. Money out lists the spending of all objectives together. Each row shows its objective and whether it matches a bank or Grab record. Filters show one objective, what needs checking, or what isn't counted.

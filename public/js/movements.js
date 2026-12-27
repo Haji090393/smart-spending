@@ -3,10 +3,10 @@ import { addDays, formatDay, iso, monthStart, today } from './dates.js';
 import * as db from './db.js';
 import { formatMoney } from './money.js';
 import { balancesOf, moneyList } from './payments.js';
-import { KINDS, monthOf } from './plan.js';
+import { KINDS, budgetAt, monthOf, scopeOf } from './plan.js';
 import { sum } from './report.js';
-import { app, choose, labelName, refresh, scope, state, walletOf } from './state.js';
-import { big, busy, closeSheet, h, icon, ruled, section, sheet, toast } from './ui.js';
+import { app, choose, labelName, labelTile, refresh, scopeWith, state, walletOf } from './state.js';
+import { big, busy, closeSheet, h, icon, meter, ruled, section, sheet, tile, toast } from './ui.js';
 
 const dayOf = (at) => iso(new Date(at));
 const time = (at) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -17,13 +17,11 @@ function monthList() {
   return list.rows.filter((r) => monthStart(r.day) === state.month);
 }
 export const rowOf = (spending) => monthList().find((r) => r.spending?.id === spending.id);
-const objectiveOf = (r) => state.objectives.map((o) => scope(o.id)).find((s) => s.all([r]).length) ?? scope();
 
-const monthBar = (moveMonth) => h('div', { class: 'section month' },
+const monthBar = (moveMonth) => h('div', { class: 'month' },
   h('button', { type: 'button', class: 'icon', 'aria-label': 'Previous month', onclick: () => moveMonth(-1) }, icon('back')),
   h('h2', {}, formatDay(state.month, { month: 'long', year: 'numeric' })),
   h('button', { type: 'button', class: 'icon', 'aria-label': 'Next month', disabled: state.month === monthStart(today()), onclick: () => moveMonth(1) }, icon('arrow')));
-const figure = (name, value, look = '') => h('div', {}, h('span', { class: 'soft' }, name), h('b', { class: `number figure ${look}` }, value));
 const dayName = (day) => (day === today() ? 'Today' : day === addDays(today(), -1) ? 'Yesterday' : formatDay(day));
 const byDay = (rows, side, line) => [...new Set(rows.map((r) => r.day))].map((day) => {
   const list = rows.filter((r) => r.day === day);
@@ -32,21 +30,30 @@ const byDay = (rows, side, line) => [...new Set(rows.map((r) => r.day))].map((da
 
 // Says whether a spending has a transaction record.
 export const matchLine = (r) => r && (r.apps.length
-  ? h('span', { class: 'match yes' }, icon('match', 14), `Matches ${r.apps.join(' and ')}`)
-  : h('span', { class: 'match' }, 'No bank record'));
+  ? h('small', { class: 'match yes' }, icon('match', 12), h('span', {}, h('span', { class: 'sr' }, 'Matches '), r.apps.join(' and ')))
+  : h('small', { class: 'match' }, 'No bank record'));
 
+// The colour of the picture is the objective, and the picture is the type.
 function outRow(r, openSpending) {
   const s = r.spending;
-  const own = s && objectiveOf(s);
+  const own = s && scopeWith(s);
+  const type = s && [own.isGiven(s) && own.giving.name, labelName(s.label_id)].filter(Boolean).join(', ');
   const inside = [
-    h('span', { class: 'between' }, h('b', {}, r.name || (s && labelName(s.label_id)) || 'No note'), h('span', { class: `number figure ${r.check ? 'over' : ''}` }, formatMoney(r.amount))),
-    s ? h('span', { class: 'detail' }, h('span', { class: `tag ${own.objective.kind}` }, own.name), h('small', {}, [own.wallet(s)?.name, labelName(s.label_id)].filter(Boolean).join(', ')))
-      : h('small', {}, [r.apps[0], time(r.at)].filter(Boolean).join(', ')),
-    s && matchLine(r),
-    r.status && h('small', {}, r.status),
+    s ? labelTile(s.label_id, own.objective.kind) : tile('tag'),
+    h('span', { class: 'grow' }, h('b', {}, r.name || (s && labelName(s.label_id)) || 'No note'),
+      s ? h('small', {}, h('em', { class: own.objective.kind }, own.name), ` ${type}`) : h('small', {}, [r.apps[0], time(r.at)].filter(Boolean).join(', ')),
+      r.status && h('small', {}, r.status)),
+    h('span', { class: 'right' }, h('b', { class: `number figure ${r.check ? 'over' : ''}` }, formatMoney(r.amount)), s && matchLine(r)),
   ];
   const open = s ? () => openSpending(s) : r.movement ? () => movementSheet(r) : null;
-  return h('li', {}, open ? h('button', { type: 'button', class: 'ruled', onclick: open }, inside) : h('div', { class: 'ruled' }, inside));
+  return h('li', {}, open ? h('button', { type: 'button', class: 'ruled led', onclick: open }, inside) : h('div', { class: 'ruled led' }, inside));
+}
+
+// How much of the month's spending each objective had.
+function shares(rows) {
+  const parts = state.objectives.map((o) => ({ kind: o.kind, amount: sum(rows.filter((r) => r.spending && scopeWith(r.spending).objective.id === o.id)) })).filter((p) => p.amount > 0);
+  return parts.length > 1 && h('div', { class: 'shared', role: 'img', 'aria-label': parts.map((p) => `${KINDS[p.kind].name} ${formatMoney(p.amount)}`).join(', ') },
+    parts.map((p) => { const bar = h('i', { class: p.kind }); bar.style.flexGrow = p.amount; return bar; }));
 }
 
 // Everything that went out, from all objectives in one list.
@@ -55,35 +62,43 @@ export function outList(openSpending, moveMonth) {
   const { filter } = state;
   const isNow = state.month === monthStart(today());
   const name = formatDay(state.month, { month: 'long' });
-  const objective = state.objectives.find((o) => o.id === filter);
-  const s = objective && scope(filter);
+  // Another month is shown with the budget it had.
+  const s = state.objectives.some((o) => o.id === filter) && scopeOf(budgetAt(state, state.budgets, state.month), filter);
+  const objective = s && s.objective;
   const uncounted = (r) => !r.counted && !r.check && !r.aside;
   const toCheck = rows.filter((r) => r.check);
   const shown = rows.filter((r) => (objective ? r.spending && s.all([r.spending]).length : filter === 'check' ? r.check : filter === 'not' ? uncounted(r) : !uncounted(r)));
   const counted = rows.filter((r) => r.counted);
-  const pick = (id, text) => h('button', { type: 'button', 'aria-pressed': String((filter ?? null) === id), onclick: () => { if (state.objectives.some((o) => o.id === id)) choose(id); state.filter = id; app.render(); } }, text);
+  const pick = (id, text, kind) => h('button', { type: 'button', 'aria-pressed': String((filter ?? null) === id), onclick: () => { if (state.objectives.some((o) => o.id === id)) choose(id); state.filter = id; app.render(); } }, kind && h('i', { class: `dot ${kind}` }), text);
 
-  let figures;
+  let hero;
   if (objective) {
     const m = monthOf(s, state.rows);
     const goal = objective.weekly_goal;
     const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
-    figures = [
-      isNow && goal !== null && figure(week > goal ? 'Over this week' : 'Left this week', formatMoney(Math.abs(goal - week)), week > goal ? 'over' : ''),
-      isNow && m.left !== null && figure(m.left < 0 ? `Over in ${name}` : `Left in ${name}`, formatMoney(Math.abs(m.left)), m.left < 0 ? 'over' : ''),
-      (!isNow || goal === null || m.left === null) && figure(`Spent in ${name}`, formatMoney(m.spent)),
-      !isNow && m.saved > 0 && figure('Set aside', formatMoney(m.saved)),
+    const open = isNow && m.left !== null;
+    hero = [
+      h('p', { class: 'lead' }, open ? (m.left < 0 ? `Over budget in ${name}` : `Left in ${name}`) : `Spent in ${name}`),
+      big(formatMoney(open ? Math.abs(m.left) : m.spent)),
+      m.planned !== null && [meter(m.spent, m.planned, `${objective.kind} ${m.left < 0 ? 'over' : ''}`, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}`),
+        h('p', { class: 'soft' }, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}`)],
+      isNow && goal !== null && h('p', {}, week > goal ? 'Over this week: ' : 'Left this week: ', h('b', { class: 'number' }, formatMoney(Math.abs(goal - week)))),
+      !isNow && m.saved > 0 && h('p', { class: 'soft' }, `Set aside ${formatMoney(m.saved)}`),
+      isNow && m.planned === null && h('button', { type: 'button', class: 'link', onclick: () => app.go('budget') }, 'Set a monthly budget'),
     ];
-  } else figures = [figure(`Spent in ${name}`, formatMoney(sum(counted))), figure('With a bank record', `${counted.filter((r) => r.apps.length).length} of ${counted.length}`)];
+  } else {
+    const matched = counted.filter((r) => r.apps.length).length;
+    hero = [h('p', { class: 'lead' }, `Spent in ${name}`), big(formatMoney(sum(counted))), shares(counted),
+      matched > 0 && h('p', { class: 'soft' }, `${matched} of ${counted.length} with a bank record`)];
+  }
 
   const EMPTY = { check: 'Everything matches.', not: 'Nothing here this month.' };
   return [
     monthBar(moveMonth),
-    h('div', { class: 'halves' }, figures),
-    objective && isNow && objective.monthly_amount === null && h('button', { type: 'button', class: 'link', onclick: () => app.go('budget') }, 'Set a monthly budget'),
+    h('section', { class: 'hero' }, hero),
     h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Filter' }, pick(null, 'All'),
       toCheck.length > 0 && pick('check', `To check (${toCheck.length})`),
-      state.objectives.length > 1 && state.objectives.map((o) => pick(o.id, KINDS[o.kind].name)),
+      state.objectives.length > 1 && state.objectives.map((o) => pick(o.id, KINDS[o.kind].name, o.kind)),
       rows.some(uncounted) && pick('not', 'Not counted')),
     filter === 'check' && toCheck.length > 0 && h('p', { class: 'hint' }, 'These don’t match between your phone’s notifications and your spending.'),
     filter === 'not' && h('p', { class: 'hint' }, 'Your own transfers, and payments you removed or said No to.'),
@@ -99,23 +114,23 @@ export function moneyInView(moveMonth) {
   const income = rows.filter((r) => r.type === 'in');
   const moved = rows.filter((r) => r.type === 'transfer');
   const line = (sign) => (r) => ruled({
-    name: r.name, right: `${sign}${formatMoney(r.amount)}`, state: r.check ? 'over' : '',
+    lead: tile('down'), name: r.name, right: `${sign}${formatMoney(r.amount)}`, state: r.check ? 'over' : '',
     sub: [r.type === 'in' && r.name !== r.apps[0] && r.apps[0], time(r.at), r.check && r.status].filter(Boolean).join(', '),
     onclick: r.movement ? () => movementSheet(r) : undefined,
   });
   return [
     h('h1', {}, 'Money in'),
     accounts.length
-      ? [h('p', { class: 'lead' }, 'You have'), big(formatMoney(total)),
-        h('ul', { class: 'list thick' }, accounts.map((a) => ruled({ name: a.name, right: formatMoney(a.balance), sub: `${dayName(dayOf(a.at))} at ${time(a.at)}` }))),
+      ? [h('section', { class: 'hero' }, h('p', { class: 'lead' }, 'You have'), big(formatMoney(total))),
+        h('ul', { class: 'list' }, accounts.map((a) => ruled({ lead: tile('coin'), name: a.name, right: formatMoney(a.balance), sub: `${dayName(dayOf(a.at))} at ${time(a.at)}` }))),
         h('p', { class: 'hint' }, 'From the last notification of each bank account.')]
       : h('p', { class: 'empty' }, 'Your balance shows here after the next notification from your bank.'),
     monthBar(moveMonth),
-    h('div', { class: 'halves' }, figure(`In ${formatDay(state.month, { month: 'long' })}`, formatMoney(sum(income.filter((r) => r.counted)))), moved.length > 0 && figure('Moved by you', formatMoney(sum(moved)))),
+    h('p', { class: 'between' }, h('span', {}, `Came in during ${formatDay(state.month, { month: 'long' })}`), h('b', { class: 'number' }, formatMoney(sum(income.filter((r) => r.counted))))),
     income.length === 0 && h('p', { class: 'empty' }, 'No money in this month.'),
     byDay(income, (list) => formatMoney(sum(list.filter((r) => r.counted))), line('+')),
     moved.length > 0 && [section('Between your accounts', 'Not counted'), h('ul', { class: 'list' }, moved.map((r) => ruled({
-      name: r.name, right: formatMoney(r.amount), sub: `${dayName(r.day)}, ${time(r.at)}`, onclick: () => movementSheet(r),
+      lead: tile('swap'), name: r.name, right: formatMoney(r.amount), sub: `${dayName(r.day)}, ${time(r.at)}`, onclick: () => movementSheet(r),
     })))],
   ];
 }
@@ -131,8 +146,8 @@ export function movementSheet(r) {
     toast(own ? 'No longer a transfer.' : 'Marked as your own transfer. It is not counted.');
   });
   sheet(own ? 'Your own transfer' : r.type === 'in' ? 'Money in' : 'Money out',
-    h('p', { class: 'lead' }, r.name), big(formatMoney(r.amount)),
-    h('p', { class: 'soft' }, [r.apps.join(' and '), `${dayName(r.day)} at ${time(r.at)}`, !own && r.status].filter(Boolean).join(', ')),
+    h('section', { class: 'hero' }, h('p', { class: 'lead' }, r.name), big(formatMoney(r.amount))),
+    h('p', { class: 'soft block' }, [r.apps.join(' and '), `${dayName(r.day)} at ${time(r.at)}`, !own && r.status].filter(Boolean).join(', ')),
     bank && h('p', { class: 'block' }, own ? 'Money moved between your own accounts counts as neither spending nor money in.' : 'If you moved this between your own accounts, it should count as neither spending nor money in.'),
     bank && h('button', { type: 'button', class: own ? 'wide' : 'main wide', onclick: change }, own ? 'This wasn’t a transfer' : 'This was my own transfer'));
 }

@@ -1,4 +1,6 @@
 // Small helpers for building the page. Text is always set as text, never HTML.
+import { PICTURES } from './icons.js';
+
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -70,10 +72,14 @@ const ICONS = {
   arrow: 'M2 11h17M12 4l7 7-7 7', back: 'M20 11H3M10 4l-7 7 7 7',
   bell: 'M4 16h14l-2-3V9a5 5 0 0 0-10 0v4zM9 19h4', person: 'M11 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3 20c0-4 3.500-6 8-6s8 2 8 6',
 };
-export function icon(name, size = 22) {
+export const icon = (name, size = 22) => draw(ICONS[name], 22, size, 2);
+export const picture = (name, size = 22) => draw(PICTURES[name], 24, size, 1.8);
+// A round picture at the start of a row. Its colour is the objective.
+export const tile = (name, look = '') => h('span', { class: `tile ${look}`, 'aria-hidden': 'true' }, picture(name));
+function draw(d, grid, size, width) {
   const make = (tag, props) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) el.setAttribute(k, v); return el; };
-  const svg = make('svg', { viewBox: '0 0 22 22', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' });
-  svg.append(make('path', { d: ICONS[name] }));
+  const svg = make('svg', { viewBox: `0 0 ${grid} ${grid}`, width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  svg.append(make('path', { d }));
   return svg;
 }
 
@@ -81,12 +87,21 @@ export function icon(name, size = 22) {
 export const big = (text, tag = 'p') => h(tag, { class: `big number${text.length > 11 ? ' long' : ''}` }, text);
 export const section = (title, side) => h('div', { class: 'section' }, h('h2', {}, title), side && h('span', {}, side));
 
-// A ruled row: name and figure, a line of detail, and a bar.
-export function ruled({ name, sub, right, state = '', bar, onclick }) {
-  const inside = [
+// A row: a tile, a name and a figure, a line of detail, and a bar.
+export function ruled({ lead, name, sub, right, state = '', bar, onclick }) {
+  const text = [
     h('span', { class: 'between' }, h('b', {}, name), h('span', { class: `number figure ${state}` }, right)),
     sub && h('small', {}, sub),
     bar && meter(bar[0], bar[1], state, `${name}: ${sub || right}`),
   ];
-  return h('li', {}, onclick ? h('button', { type: 'button', class: 'ruled', onclick }, inside) : h('div', { class: 'ruled' }, inside));
+  const inside = lead ? [lead, h('span', { class: 'grow' }, text)] : text;
+  const look = lead ? 'ruled led' : 'ruled';
+  return h('li', {}, onclick ? h('button', { type: 'button', class: look, onclick }, inside) : h('div', { class: look }, inside));
+}
+
+// One choice out of a few, side by side. options: [[value, name, look]].
+export function segments(title, options, value, onchange) {
+  const name = `s${Math.random().toString(36).slice(2)}`;
+  return h('fieldset', { class: 'segments' }, h('legend', {}, title), h('div', {}, options.map(([id, text, look = '']) => h('label', { class: look },
+    h('input', { type: 'radio', name, value: id, checked: id === value, onchange: () => onchange(id) }), text))));
 }
