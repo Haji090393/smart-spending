@@ -4,14 +4,16 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 
 **Open it:** https://smart-spending-ten.vercel.app · **Telegram bot:** [@haji_spending_bot](https://t.me/haji_spending_bot)
 
-- **Spending:** type `45k lunch`, tap a favourite, or scan a receipt or payment screenshot and confirm.
-- **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 wallets for each objective.
+- **Money out:** all spending in one list, with its objective and whether it matches a bank record. Type `45k lunch`, tap a favourite, or scan a receipt or payment screenshot and confirm.
+- **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 or 8 wallets for each objective. Each month has its own budget, and Telegram asks for the next one on the last evening of the month.
+- **Giving:** what you pay for someone else keeps its type, such as Eating out, and counts in Giving.
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
-- **Report:** each month shows what is safe to spend today, a forecast, each wallet against an even pace, what changed from your usual month, one habit to cut for 4 weeks, and the days you logged. Each week shows the goal, with tips from fixed rules.
+- **Report:** each week against the goal, for one objective or all together, with tips from fixed rules, and each wallet against its plan.
 - **Supplies:** household items and when to restock them.
+- **Money in:** the balance of each bank account, and what came in, from phone notifications.
 - **Telegram:** log spending by message, name `business` or `family` anywhere in it to log there, and get an evening message with reminders, limits, supplies and the Sunday report.
 
-Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal, and are held back from what is safe to spend until they are paid. These rules and the suggested wallets are in `public/js/plan.js`.
+Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal. These rules and the suggested wallets are in `public/js/shared`.
 
 Images are read on the device with [Tesseract.js](https://github.com/naptha/tesseract.js) and are never uploaded. Supabase handles login and data, and row level security keeps each person's data private.
 
@@ -27,11 +29,22 @@ npm test
 
 This uses the live Supabase project named in `public/js/config.js`. To use another one, apply `supabase/migrations` to it and set `SUPABASE_URL` and `SUPABASE_KEY` before `npm start`.
 
+| Folder | What it holds |
+|---|---|
+| `public` | The app: `index.html`, `css`, and `js` with one file for each screen |
+| `public/js/shared` | The rules that the app and the bot share |
+| `supabase` | The Telegram bot and the database |
+| `test`, `e2e` | The tests |
+
 There is no bundler. `npm run build` copies the library files into `public/vendor`, and `public` is the finished site. If the Supabase address changes, update it in `vercel.json` too.
 
 ## Telegram bot
 
-`supabase/functions/telegram` answers the bot and imports the app's own rules from `public/js`. It needs the secret `TELEGRAM_BOT_TOKEN` and must be deployed with JWT checks off, because it checks its own secrets. To connect a chat, log in, tap the bell on the Spending screen and follow the steps. After the first deploy, or after changing the token, run `select private.call_telegram('setup')` in the database. To see whether Telegram is delivering messages, run it with `'status'`.
+`supabase/functions/telegram` answers the bot and imports the app's own rules from `public/js/shared`. It needs the secret `TELEGRAM_BOT_TOKEN` and must be deployed with JWT checks off, because it checks its own secrets. To connect a chat, log in, tap the bell on the Money out screen and follow the steps. After the first deploy, or after changing the token, run `select private.call_telegram('setup')` in the database. To see whether Telegram is delivering messages, run it with `'status'`.
+
+### Payments from iPhone notifications
+
+Send `/auto` to the bot for the steps. A shortcut on the phone (iOS 27 or later) sends the notifications of the chosen apps to `/telegram/payment` with a private key. `public/js/shared/payments.js` reads them with fixed rules, and `log_payment` in the database saves each payment once, even when a bank and Grab both announce it. The bot shows every notification it receives, without login codes and full account numbers. The text itself is not stored in the database. The amount, description, balance and last 4 digits of the account are, for Money in, Money out and `/money`. When the balance shows that money moved without a notification, the bot says so.
 
 ## Libraries
 

@@ -17,56 +17,82 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - **Objective:** `personal`, `family` or `business`, at most one of each. The one with the lowest `position` is the main one. Family is one person's own view and is not shared.
 - **Wallet:** a part of an objective's month. `spend` wallets have a limit. `save` wallets hold money set aside. A wallet is a plan, not a bank account.
 - **Label:** what a spending is for. It belongs to one wallet, or to none.
+- **Given:** a spending paid for someone else (`spendings.given`). It keeps its label and counts in the wallet marked `giving`, which only Personal has.
+- **Month budget:** the amounts of one objective for one month, in `month_budgets`. A month without a row goes on with the newest row before it.
 - **Fixed cost:** a label such as rent. It counts in the month and stays out of the weekly goal.
 - **Target:** an amount to save with one label.
-- **Safe to spend:** what is left of the month after unpaid fixed costs, spread over the days left, less today's spending.
-- **Cut:** one habit to pay for less often, for 4 weeks. At most one running for each objective.
-- **Quiet day:** a day the person says they spent nothing. It counts as logged.
 
 ## Rules that must stay true
 
 - Amounts are whole đồng. Days are local calendar days, written `YYYY-MM-DD`.
+- Money coming in is listed but never counts as spending or changes a budget.
+- Money moved between the person's own bank accounts (`payments.state` `transfer`) is neither spending nor money in. `mark_transfer` sets it and takes it back.
+- `place_payments` keeps the bank's own order in `placed_at`, because notifications can arrive out of order. A `gap` is money that moved unseen just before that row.
 - Money set aside never counts as spending, in any total, goal, limit or report.
 - Left to spend = monthly amount − `save` wallets − spending. Weekly goal suggestion = what is left after `save` wallets and fixed costs, × 12 / 52.
-- Safe to spend = (left to spend − unpaid fixed costs + today's everyday spending) / days left, then − today's everyday spending. A fixed cost without an amount is expected to cost what it did last month.
-- A wallet goes too fast when at least half is used and it is 15 points ahead of the days gone, with fixed costs taken out. Alerts fire on that, or when it is over.
-- A "usual month" is the average of up to 3 full months before, over the same days. Months logged only in part are left out.
+- A given spending counts once: in the Giving wallet, and not in its own label's wallet or limits. Where no wallet is marked `giving`, `given` changes nothing.
+- Read amounts through `budgetAt()` and write them with `saveBudget()` in the app. `monthly_amount` and `weekly_goal` in `objectives`, and `monthly_amount` in `wallets`, are only the start for a month before any row.
+- The next month's budget is asked at 22:00 Vietnam time on the last day of a month, and on the first three days while it has no row.
+- "cho" means "for". Only "chợ" and "đi chợ" are the market.
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
 - Deleting a label or a wallet never deletes spending.
 - Images are read on the device and never uploaded.
+- The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Only the amount, description, balance and last 4 digits of the account are kept, in `payments`. Login codes are never shown.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
-- Text goes on the page through `h()` in `ui.js`, never as HTML.
+- Text goes on the page through `h()` in `ui/ui.js`, never as HTML.
 
 ## Where things are
 
+| Folder or file | What it holds |
+|---|---|
+| `public/index.html` | The empty page. Every screen is built in JavaScript with `h()` |
+| `public/js/app.js` | Starting, navigation, and which screen is shown |
+| `public/js/screens/` | One file for each screen: Money out, Money in, Budget, the budget of a new month, Report, Supplies, setup, signing in |
+| `public/js/sheets/` | What slides up over a screen: a spending, a scanned image, favourites, a bank movement, editing the budget, alerts, account |
+| `public/js/shared/` | The rules, used by the app **and** the bot. They must not use browser features |
+| `public/js/data/` | `db.js` talks to Supabase. `state.js` holds what the app knows and loads it |
+| `public/js/ui/` | `ui.js` builds elements, rows and sheets. `inputs.js` has inputs that several screens share. `icons.js` has the picture of each type |
+| `public/js/images/` | `ocr.js` finds, turns and flattens the paper in a photo and reads it in four ways. `receipt.js` turns that text into details, which the readings vote on |
+| `public/js/theme.js` | The light or dark choice. A plain script in the head, so that it runs before the page is drawn |
+| `public/css/` | `base`, `components`, `forms`, `frame`, `setup`. Loaded in that order, and later files win |
+| `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `schedule.ts` the evening messages |
+| `supabase/migrations/` | The database, in order. Never change one that was applied |
+| `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios through the bot, the database and the app |
+
+In `public/js/shared`:
+
 | File | What it holds |
 |---|---|
-| `public/js/plan.js` | Objectives, wallets, the suggested sets, and the sums. Shared with the bot |
-| `public/js/report.js`, `alerts.js` | Weekly report, limits, evening message. Shared with the bot |
-| `public/js/insight.js` | Safe to spend, forecast, what changed, cuts, days logged. Shared with the bot |
-| `public/js/dashboard.js` | The monthly report screen |
-| `public/js/money.js`, `dates.js`, `labels.js` | Reading amounts, dates, label suggestions by keyword. Shared with the bot |
-| `public/js/state.js` | What the app knows, loading, shared inputs |
-| `public/js/app.js` | Spending, report, supplies, alerts, login, navigation |
-| `public/js/budget.js`, `setup.js` | Budget screen, first-time setup |
-| `public/js/receipt.js`, `ocr.js` | Reading receipts and payment screenshots |
-| `supabase/functions/telegram` | The bot. It imports the shared files, so they must not use browser features |
-| `supabase/migrations` | The database, in order |
+| `plan.js` | The sums over objectives, wallets, labels and month budgets |
+| `templates.js` | The objectives there are, and the wallets and labels suggested for each |
+| `placing.js`, `labels.js` | Finding the objective and the label from words |
+| `report.js`, `alerts.js` | Weekly report, limits, evening message |
+| `payments.js` | Reading payment notifications, and the list of money in and out |
+| `money.js`, `dates.js` | Reading amounts, and dates |
+
+A file imports only from its own folder or one further down this list: `app.js`, `screens` and `sheets`, `ui`, `data`, `shared`. A screen that has to call back up uses `app.render()` and `app.go()` from `state.js`.
+
+## Code style
+
+- One file for one subject. Split a file when it starts to cover a second one.
+- Layout follows [Prettier](https://prettier.io) with `.prettierrc.json`. It isn't installed here: run `npx prettier@3 --write public scripts test supabase/functions`.
+- Each file opens with a comment that says what it is for. Other comments say why, not what.
 
 There is no framework and no bundler. Keep it that way unless asked.
 
 ## Design
 
-Swiss / International: one grid, everything flush left, black rules, square corners, no shadows, no emoji in the app. The typeface is Inter Tight, and each screen has one large figure. All colours are variables at the top of `public/styles.css`.
+International and minimal, made soft: one grid, everything flush left, white with pastel pink, round shapes, no shadows, no emoji in the app. The typeface is Inter Tight, and each screen has one large figure, in a pink card. All colours are variables at the top of `public/css/base.css`.
 
-- Coral `#f75c3c` is the only accent, with dark text on it, because white on coral is hard to read.
-- Over a limit is a solid dark label and bar, never red, which would blend in with the coral.
-- Every screen must work at 360 px wide and in dark mode.
+- In a list, the colour of the round picture is the objective (pink Personal, green Family, blue Business) and the picture is the type. The objective is also written in words.
+- Dark text on every pastel, because white is hard to read there.
+- Over a limit is a solid dark pill and bar, never red, which would blend in with the pink.
+- The app is light unless the person chooses Dark or Same as phone in Account. Every screen must work at 360 px wide and in both.
 
 ## Test
 
-`npm test` covers the shared rules. For the screens or the database, run the migrations on a local Postgres behind PostgREST, with a stand-in for `auth.uid()`, and start the app with `SUPABASE_URL` and `SUPABASE_KEY`. Skip `0003_telegram_schedule.sql` there, because it needs `pg_cron` and `pg_net`. The bot runs in Deno, and `TELEGRAM_API` can point it at a stand-in. Never test against the live project.
+`npm test` covers the shared rules. For the screens or the database, run the migrations on a local Postgres behind PostgREST, with a stand-in for `auth.uid()`, and start the app with `SUPABASE_URL` and `SUPABASE_KEY`. `e2e/setup.sh <folder>` sets this up, and `node e2e/payments.e2e.mjs <folder>` runs every payment scenario through the bot, the database and the app. Skip `0003_telegram_schedule.sql` there, because it needs `pg_cron` and `pg_net`. The bot runs in Deno, and `TELEGRAM_API` can point it at a stand-in. Never test against the live project.
 
 ## Release
 
@@ -76,9 +102,11 @@ Pushing to GitHub releases nothing. The site and the bot are both pinned to a co
 2. **Bot:** deploy the function `telegram` with JWT checks off. Its `index.ts` is one line that imports `supabase/functions/telegram/index.ts` from `raw.githubusercontent.com` at the full commit id.
 3. **Site:** create a Vercel production deployment from two files. `vercel.json` is the one in this repository. `package.json` has a `build` script that clones this repository, checks out the full commit id, runs `npm ci && npm run build`, and copies `public` up one level.
 
+After a change to the bot's command menu, run `select private.call_telegram('setup')`.
+
 To check the bot, run `select private.call_telegram('status')` in the database, then read the newest row of `net._http_response`. It shows whether Telegram is delivering. No errors and nothing pending means the messages are going to another chat.
 
 ## Decided, and left for later
 
-- Later: shared family accounts, bank balances, carrying unused money into the next month.
+- Later: shared family accounts, carrying unused money into the next month.
 - `settings.monthly_budget`, `settings.weekly_goal` and `labels.icon` are left from version 1 and no longer used.

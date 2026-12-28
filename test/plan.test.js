@@ -1,0 +1,214 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { budgetMessage, crossedLimits } from '../public/js/shared/alerts.js';
+import {} from '../public/js/shared/dates.js';
+import { givenFor, saysGiven } from '../public/js/shared/placing.js';
+import {
+  budgetAt,
+  budgetDue,
+  budgetRow,
+  combine,
+  inWallet,
+  limitsOf,
+  monthOf,
+  scopeOf,
+  spentOf,
+  targetPlan,
+  weeklyGoal,
+} from '../public/js/shared/plan.js';
+import { TEMPLATES } from '../public/js/shared/templates.js';
+import { PLAN, TODAY, spend } from './fixtures.js';
+
+test('money set aside is not spending, and each objective has its own rows', () => {
+  const rows = [
+    spend('rent', 5000000),
+    spend('food', 1000000),
+    spend('fund', 2000000),
+    spend('ads', 300000),
+    spend('pets', 100000),
+    spend(null, 50000),
+    spend(null, 70000, '2026-12-23', { objective_id: 'B' }),
+  ];
+  const personal = scopeOf(PLAN, 'P');
+  // 20tr less 4tr set aside leaves 16tr to spend.
+  assert.deepEqual(monthOf(personal, rows), {
+    planned: 16000000,
+    spent: 6150000,
+    left: 9850000,
+    unassigned: 6000000,
+    saved: 2000000,
+  });
+  assert.equal(monthOf(scopeOf(PLAN, 'B'), rows).spent, 370000);
+  assert.deepEqual(
+    personal.loose.map((l) => l.id),
+    ['pets'],
+  );
+  assert.deepEqual(scopeOf(PLAN, 'B').loose, []);
+  assert.equal(scopeOf({ objectives: [], wallets: [], labels: [] }).main, true);
+});
+
+test('wallet limits warn, savings and paid rent do not', () => {
+  const limits = limitsOf(
+    scopeOf(
+      {
+        ...PLAN,
+        labels: PLAN.labels.map((l) =>
+          ['rent', 'fund'].includes(l.id) ? { ...l, monthly_limit: 5000000 } : l,
+        ),
+      },
+      'P',
+    ),
+  );
+  const rent = spend('rent', 5000000);
+  assert.deepEqual(crossedLimits(limits, [], [rent, spend('fund', 9000000)]), []);
+  assert.deepEqual(crossedLimits(limits, [rent], [rent, spend('food', 3000000)]), [
+    'Essentials wallet is at 80% of its limit.',
+  ]);
+  assert.deepEqual(crossedLimits(limits, [], [spend('rent', 5100000)]), ['rent is 100.000đ over its limit.']);
+});
+
+test('the suggested split, weekly goal and target dates add up', () => {
+  for (const kind of ['personal', 'family'])
+    assert.equal(
+      TEMPLATES[kind].reduce((s, w) => s + w.share, 0),
+      100,
+    );
+  assert.equal(weeklyGoal(20000000, 4000000, 6000000), 2300000);
+  assert.equal(weeklyGoal(1000000, 900000, 200000), null);
+  assert.deepEqual(targetPlan({ target: 30000000, saved: 0, rate: 2000000, today: TODAY }), {
+    left: 30000000,
+    months: 15,
+    by: '2028-03-01',
+    blocks: 15,
+  });
+  assert.equal(
+    targetPlan({ target: 30000000, saved: 8000000, rate: 2000000, today: TODAY }).by,
+    '2027-11-01',
+  );
+  assert.equal(targetPlan({ target: 10, saved: 20, rate: 0, today: TODAY }).left, 0);
+  assert.equal(targetPlan({ target: 10, saved: 0, rate: 0, today: TODAY }).by, null);
+});
+
+test('a treat counts in Giving and leaves the wallet of its label', () => {
+  for (const note of ['mời bạn ăn phở', 'lẩu cho bạn', 'dinner for friends', 'quà cho mẹ', 'treat An'])
+    assert.equal(saysGiven(note), true, note);
+  for (const note of [
+    'áo mới',
+    'đi chợ',
+    'ăn tối với bạn',
+    'ưu đãi',
+    'bán bạn',
+    'lunch for business',
+    'áo dài',
+  ])
+    assert.equal(saysGiven(note), false, note);
+  const data = {
+    ...PLAN,
+    wallets: [
+      ...PLAN.wallets,
+      {
+        id: 'g',
+        objective_id: 'P',
+        name: 'Giving',
+        kind: 'spend',
+        giving: true,
+        monthly_amount: 1000000,
+        position: 2,
+      },
+    ],
+    labels: [
+      ...PLAN.labels.map((l) => (l.id === 'food' ? { ...l, monthly_limit: 500000 } : l)),
+      { id: 'gifts', name: 'gifts', wallet_id: 'g', position: 9, monthly_limit: null },
+    ],
+  };
+  const s = scopeOf(data, 'P');
+  const rows = [
+    spend('food', 480000, '2026-12-23', { given: true }),
+    spend('food', 100000),
+    spend('fund', 50000, '2026-12-23', { given: true }),
+    spend('ads', 70000, '2026-12-23', { given: true }),
+  ];
+  const amounts = (scope, id) =>
+    inWallet(
+      scope,
+      scope.wallets.find((w) => w.id === id),
+      rows,
+    ).map((r) => r.amount);
+  assert.deepEqual([amounts(s, 'g'), amounts(s, 'e'), amounts(s, 's')], [[480000], [100000], [50000]]);
+  assert.equal(monthOf(s, rows).spent, 580000); // still counted once
+  assert.deepEqual(
+    limitsOf(s).map((l) => [l.name, spentOf(l, rows)]),
+    [
+      ['Essentials wallet', 100000],
+      ['Giving wallet', 480000],
+      ['food', 100000],
+    ],
+  );
+  // An objective without such a wallet ignores it.
+  assert.deepEqual(amounts(scopeOf(data, 'B'), 'm'), [70000]);
+  assert.deepEqual(
+    [
+      givenFor('lẩu cho bạn', s, 'food'),
+      givenFor('quà cho mẹ', s, 'gifts'),
+      givenFor('ads for my friend', scopeOf(data, 'B'), 'ads'),
+    ],
+    [true, false, false],
+  );
+});
+
+test('each month keeps its budget, and is asked for until it has one', () => {
+  const december = budgetRow(PLAN, 'P', '2026-12-01');
+  assert.deepEqual(december.wallets, { e: 10000000, s: 4000000 });
+  const january = budgetRow(PLAN, 'P', '2027-01-01', { monthly_amount: 15000000, wallets: { e: 8000000 } });
+  const at = (month) => {
+    const d = budgetAt(PLAN, [january, december], month);
+    return [d.objectives[0].monthly_amount, ...d.wallets.map((w) => w.monthly_amount)];
+  };
+  assert.deepEqual(at('2026-12-01'), [20000000, 10000000, 4000000, 1000000]);
+  assert.deepEqual(at('2027-03-01'), [15000000, 8000000, 4000000, 1000000]);
+  const due = (today, budgets = [december]) => {
+    const d = budgetDue(PLAN, budgets, today);
+    return d && [d.month, d.day, d.objectives.map((o) => o.id).join()];
+  };
+  assert.equal(due('2026-12-30'), null);
+  assert.deepEqual(due('2026-12-31'), ['2027-01-01', 0, 'P']); // Business has no budget to renew
+  assert.deepEqual(due('2027-01-02'), ['2027-01-01', 2, 'P']);
+  assert.equal(due('2026-12-31', [december, january]), null);
+  assert.deepEqual(due('2027-02-28', [december, january]), ['2027-03-01', 0, 'P']);
+  const rows = [spend('rent', 9000000), spend('food', 3000000), spend('food', 1, '2027-01-01')];
+  const text = budgetMessage({ rows, data: PLAN, budgets: [december], today: '2026-12-31' });
+  assert.match(
+    text,
+    /January starts tomorrow\. What is your budget\?\n\nPersonal: 12\.000\.000đ spent in December of 16\.000\.000đ\. Essentials went over by 2\.000\.000đ\./,
+  );
+  assert.match(
+    budgetMessage({ rows, data: PLAN, budgets: [december], today: '2027-01-03' }),
+    /January has started/,
+  );
+  assert.equal(budgetMessage({ rows, data: PLAN, budgets: [december], today: '2027-01-04' }), '');
+});
+
+test('all objectives together count every spending once', () => {
+  const rows = [
+    spend('rent', 5000000),
+    spend('food', 500000),
+    spend('fund', 2000000),
+    spend('ads', 300000),
+    spend(null, 70000, '2026-12-23', { objective_id: 'B' }),
+  ];
+  const both = (data) => combine(['P', 'B'].map((id) => scopeOf(data, id)));
+  const all = both(PLAN);
+  assert.equal(
+    all.spent(rows).reduce((s, r) => s + r.amount, 0),
+    5870000,
+  );
+  assert.equal(all.setAside(rows).length, 1);
+  assert.deepEqual(
+    [all.goal, all.fixed.has('rent'), all.limits.map((l) => l.name)],
+    [null, true, ['Personal: Essentials wallet', 'Business: Marketing wallet']],
+  );
+  assert.equal(
+    both({ ...PLAN, objectives: PLAN.objectives.map((o) => ({ ...o, weekly_goal: 100 })) }).goal,
+    200,
+  );
+});

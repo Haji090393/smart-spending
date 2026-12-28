@@ -1,0 +1,315 @@
+// Money out: quick add, and everything that went out this month.
+import { app, choose, labelName, scope, scopeWith, state, suggest } from '../data/state.js';
+import { formatDay, monthStart, today } from '../shared/dates.js';
+import { formatMoney, parseQuick } from '../shared/money.js';
+import { givenFor, placeFor, takeObjective } from '../shared/placing.js';
+import { budgetAt, monthOf, scopeOf } from '../shared/plan.js';
+import { sum, supplyStatus } from '../shared/report.js';
+import { KINDS } from '../shared/templates.js';
+import { accountSheet } from '../sheets/account.js';
+import { alertsSheet } from '../sheets/alerts.js';
+import { favouritesSheet } from '../sheets/favourites.js';
+import { movementSheet } from '../sheets/movement.js';
+import { reviewImages } from '../sheets/scan.js';
+import { quickRow, saveSpending, spendingSheet } from '../sheets/spending.js';
+import { labelTile } from '../ui/inputs.js';
+import { big, busy, form, h, icon, meter, picture, tile } from '../ui/ui.js';
+import { byDay, matchLine, monthBar, monthList, time } from './money-list.js';
+import { budgetCard } from './month-plan.js';
+
+async function quickAdd(text) {
+  const quick = parseQuick(text);
+  if (!quick) throw new Error('Add an amount, such as “45k lunch”.');
+  if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
+  if (quick.amount > 1e11) throw new Error('That amount is too large. Please check it.');
+  // "200k ads for business" goes to Business, whichever filter is on. With no
+  // name and no filter, the words decide, as in Telegram.
+  const open = takeObjective(text, state.objectives)
+    ? null
+    : state.objectives.find((o) => o.id === state.filter);
+  const place = open
+    ? { scope: scope(open.id), label_id: suggest(quick.note, scope(open.id)) }
+    : placeFor(quick.note, state, state.choices);
+  await saveSpending(
+    [
+      {
+        ...quickRow(quick.amount, quick.note, place.label_id, place.scope.objective.id),
+        given: givenFor(quick.note, place.scope, place.label_id),
+      },
+    ],
+    { undo: true },
+  );
+}
+
+export function moneyOutView() {
+  const due = state.supplies.filter((x) => supplyStatus(x, today()).days <= 0);
+  const files = h('input', {
+    type: 'file',
+    accept: 'image/*',
+    multiple: true,
+    hidden: true,
+    onchange: (e) => {
+      const picked = [...e.target.files];
+      e.target.value = '';
+      if (picked.length) reviewImages(picked);
+    },
+  });
+  // Shown once the box is tapped, to keep the page quiet.
+  const more = h(
+    'div',
+    { class: 'chips wrap', hidden: true },
+    state.favourites.map((f) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          onclick: (e) =>
+            busy(e.currentTarget, () =>
+              saveSpending([quickRow(f.amount, f.name, f.label_id)], { undo: true }),
+            ),
+        },
+        `${f.name} ${formatMoney(f.amount)}`,
+      ),
+    ),
+    h('button', { type: 'button', onclick: () => spendingSheet() }, 'Enter details'),
+    h(
+      'button',
+      { type: 'button', onclick: favouritesSheet },
+      state.favourites.length ? 'Edit favourites' : 'Add a favourite',
+    ),
+  );
+  return [
+    h(
+      'div',
+      { class: 'between top' },
+      h('h1', { class: 'grow' }, 'Money out'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'icon',
+          'aria-label': 'Alerts',
+          onclick: (e) => busy(e.currentTarget, alertsSheet),
+        },
+        icon('bell'),
+      ),
+      h(
+        'button',
+        { type: 'button', class: 'icon', 'aria-label': 'Account', onclick: accountSheet },
+        icon('person'),
+      ),
+    ),
+    budgetCard(),
+    form(
+      { class: 'quick' },
+      (f) => quickAdd(f.quick.value),
+      h('input', {
+        name: 'quick',
+        'aria-label': 'Add spending',
+        placeholder: '45k lunch',
+        autocomplete: 'off',
+        enterKeyHint: 'done',
+        onfocus: () => {
+          more.hidden = false;
+        },
+      }),
+      h(
+        'button',
+        { type: 'button', class: 'icon', 'aria-label': 'Scan image', onclick: () => files.click() },
+        picture('camera', 24),
+      ),
+      h('button', { type: 'submit', class: 'main', 'aria-label': 'Add' }, icon('arrow')),
+      files,
+    ),
+    more,
+    due.length > 0 &&
+      h(
+        'div',
+        { class: 'notice between' },
+        h('span', {}, `Time to restock: ${due.map((x) => x.name).join(', ')}`),
+        h('button', { type: 'button', class: 'link', onclick: () => app.go('supplies') }, 'See'),
+      ),
+    outList(),
+  ];
+}
+
+// The colour of the picture is the objective, and the picture is the type.
+function outRow(r) {
+  const s = r.spending;
+  const own = s && scopeWith(s);
+  const type = s && [own.isGiven(s) && own.giving.name, labelName(s.label_id)].filter(Boolean).join(', ');
+  const inside = [
+    s ? labelTile(s.label_id, own.objective.kind) : tile('tag'),
+    h(
+      'span',
+      { class: 'grow' },
+      h('b', {}, r.name || (s && labelName(s.label_id)) || 'No note'),
+      s
+        ? h('small', {}, h('em', { class: own.objective.kind }, own.name), ` ${type}`)
+        : h('small', {}, [r.apps[0], time(r.at)].filter(Boolean).join(', ')),
+      r.status && h('small', {}, r.status),
+    ),
+    h(
+      'span',
+      { class: 'right' },
+      h('b', { class: `number figure ${r.check ? 'over' : ''}` }, formatMoney(r.amount)),
+      s && matchLine(r),
+    ),
+  ];
+  const open = s ? () => spendingSheet(s) : r.movement ? () => movementSheet(r) : null;
+  return h(
+    'li',
+    {},
+    open
+      ? h('button', { type: 'button', class: 'ruled led', onclick: open }, inside)
+      : h('div', { class: 'ruled led' }, inside),
+  );
+}
+
+// How much of the month's spending each objective had.
+function shares(rows) {
+  const parts = state.objectives
+    .map((o) => ({
+      kind: o.kind,
+      amount: sum(rows.filter((r) => r.spending && scopeWith(r.spending).objective.id === o.id)),
+    }))
+    .filter((p) => p.amount > 0);
+  return (
+    parts.length > 1 &&
+    h(
+      'div',
+      {
+        class: 'shared',
+        role: 'img',
+        'aria-label': parts.map((p) => `${KINDS[p.kind].name} ${formatMoney(p.amount)}`).join(', '),
+      },
+      parts.map((p) => {
+        const bar = h('i', { class: p.kind });
+        bar.style.flexGrow = p.amount;
+        return bar;
+      }),
+    )
+  );
+}
+
+// Everything that went out, from all objectives in one list.
+function outList() {
+  const rows = monthList().filter((r) => r.type !== 'in');
+  const { filter } = state;
+  const isNow = state.month === monthStart(today());
+  const name = formatDay(state.month, { month: 'long' });
+  // Another month is shown with the budget it had.
+  const s =
+    state.objectives.some((o) => o.id === filter) &&
+    scopeOf(budgetAt(state, state.budgets, state.month), filter);
+  const objective = s && s.objective;
+  const uncounted = (r) => !r.counted && !r.check && !r.aside;
+  const toCheck = rows.filter((r) => r.check);
+  const shown = rows.filter((r) =>
+    objective
+      ? r.spending && s.all([r.spending]).length
+      : filter === 'check'
+        ? r.check
+        : filter === 'not'
+          ? uncounted(r)
+          : !uncounted(r),
+  );
+  const counted = rows.filter((r) => r.counted);
+  const pick = (id, text, kind) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        'aria-pressed': String((filter ?? null) === id),
+        onclick: () => {
+          if (state.objectives.some((o) => o.id === id)) choose(id);
+          state.filter = id;
+          app.render();
+        },
+      },
+      kind && h('i', { class: `dot ${kind}` }),
+      text,
+    );
+
+  let hero;
+  if (objective) {
+    const m = monthOf(s, state.rows);
+    const goal = objective.weekly_goal;
+    const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
+    const open = isNow && m.left !== null;
+    hero = [
+      h(
+        'p',
+        { class: 'lead' },
+        open ? (m.left < 0 ? `Over budget in ${name}` : `Left in ${name}`) : `Spent in ${name}`,
+      ),
+      big(formatMoney(open ? Math.abs(m.left) : m.spent)),
+      m.planned !== null && [
+        meter(
+          m.spent,
+          m.planned,
+          `${objective.kind} ${m.left < 0 ? 'over' : ''}`,
+          `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}`,
+        ),
+        h('p', { class: 'soft' }, `Spent ${formatMoney(m.spent)} of ${formatMoney(m.planned)}`),
+      ],
+      isNow &&
+        goal !== null &&
+        h(
+          'p',
+          {},
+          week > goal ? 'Over this week: ' : 'Left this week: ',
+          h('b', { class: 'number' }, formatMoney(Math.abs(goal - week))),
+        ),
+      !isNow && m.saved > 0 && h('p', { class: 'soft' }, `Set aside ${formatMoney(m.saved)}`),
+      isNow &&
+        m.planned === null &&
+        h(
+          'button',
+          { type: 'button', class: 'link', onclick: () => app.go('budget') },
+          'Set a monthly budget',
+        ),
+    ];
+  } else {
+    const matched = counted.filter((r) => r.apps.length).length;
+    hero = [
+      h('p', { class: 'lead' }, `Spent in ${name}`),
+      big(formatMoney(sum(counted))),
+      shares(counted),
+      matched > 0 && h('p', { class: 'soft' }, `${matched} of ${counted.length} with a bank record`),
+    ];
+  }
+
+  const EMPTY = { check: 'Everything matches.', not: 'Nothing here this month.' };
+  return [
+    monthBar(),
+    h('section', { class: 'hero' }, hero),
+    h(
+      'div',
+      { class: 'chips wrap', role: 'group', 'aria-label': 'Filter' },
+      pick(null, 'All'),
+      toCheck.length > 0 && pick('check', `To check (${toCheck.length})`),
+      state.objectives.length > 1 && state.objectives.map((o) => pick(o.id, KINDS[o.kind].name, o.kind)),
+      rows.some(uncounted) && pick('not', 'Not counted'),
+    ),
+    filter === 'check' &&
+      toCheck.length > 0 &&
+      h('p', { class: 'hint' }, 'These don’t match between your phone’s notifications and your spending.'),
+    filter === 'not' &&
+      h('p', { class: 'hint' }, 'Your own transfers, and payments you removed or said No to.'),
+    shown.length === 0 &&
+      h(
+        'p',
+        { class: 'empty' },
+        EMPTY[filter] ??
+          (isNow
+            ? 'No spending yet this month. Try typing “45k lunch” above.'
+            : 'No spending in this month.'),
+      ),
+    byDay(
+      shown,
+      (list) => (filter === 'not' ? null : formatMoney(sum(list.filter((r) => r.counted)))),
+      (r) => outRow(r),
+    ),
+  ];
+}

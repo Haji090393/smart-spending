@@ -1,0 +1,150 @@
+/* Around the screens: the tabs, sheets, short messages and the login. */
+#tabs {
+  position: fixed;
+  inset: auto 12px calc(12px + env(safe-area-inset-bottom));
+  background: var(--hero);
+  border-radius: 28px;
+  padding: 5px;
+  box-shadow: 0 0 0 6px var(--page);
+}
+#tabs:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(5, auto);
+  justify-content: space-between;
+  max-width: 536px;
+  margin: 0 auto;
+}
+#tabs::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 50% -12px calc(-12px - env(safe-area-inset-bottom));
+  background: var(--page);
+}
+#tabs button {
+  background: none;
+  min-height: 46px;
+  padding: 0 9px;
+  color: var(--soft);
+  font-weight: 500;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+@media (max-width: 380px) {
+  #tabs button {
+    padding: 0 7px;
+    font-size: 0.8rem;
+  }
+}
+#tabs [aria-current='page'] {
+  background: var(--lift);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+dialog {
+  width: 100%;
+  max-width: 560px;
+  max-height: 92dvh;
+  margin: auto auto 0;
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  background: var(--page);
+  color: var(--ink);
+  padding: 0 20px calc(24px + env(safe-area-inset-bottom));
+}
+dialog::backdrop {
+  background: rgb(43 29 36 / 0.45);
+}
+dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  background: var(--page);
+  padding: 12px 0;
+  margin-bottom: 4px;
+  z-index: 1;
+}
+dialog h2 {
+  font-size: 1.5rem;
+}
+@media (min-width: 620px) {
+  dialog {
+    margin: auto;
+    border-radius: 28px;
+  }
+}
+.block {
+  padding-bottom: 20px;
+}
+.block > * + * {
+  margin-top: 12px;
+}
+dialog .hero {
+  margin-bottom: 14px;
+}
+.line {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.line > :first-child {
+  grid-column: 1 / -1;
+}
+.actions {
+  display: flex;
+  gap: var(--gap);
+  margin-top: 20px;
+}
+.actions > * {
+  flex: 1;
+}
+.preview {
+  display: block;
+  max-height: 180px;
+  max-width: 100%;
+  margin: 0 0 14px;
+  border-radius: 16px;
+}
+#toast:popover-open {
+  display: flex;
+}
+#toast {
+  position: fixed;
+  inset: auto 20px calc(88px + env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 22px;
+  width: auto;
+  max-width: 512px;
+  margin: 0 auto;
+  background: var(--ink);
+  color: var(--page);
+  padding: 12px 18px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+#toast button {
+  background: none;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.auth {
+  max-width: 400px;
+  margin: 8vh auto 0;
+}
+.auth img {
+  width: 64px;
+  display: block;
+}
+.auth h1 {
+  margin: 20px 0 6px;
+}
+.auth form {
+  margin: 28px 0 8px;
+}

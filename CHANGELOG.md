@@ -1,13 +1,39 @@
 # Changelog
 
-## 2.1.0 (27 December 2026)
+## Clean structure (27 December 2026)
 
-- The report opens on the month: safe to spend today, a forecast for month end, wallets against an even pace, what changed from a usual month and why, one habit to cut for 4 weeks, and the days logged. Past months work as a review.
-- Unpaid fixed costs are held back. The weekly report no longer promises more than the month can pay for.
-- Limit alerts follow the day of the month: a wallet that goes too fast warns early, and one that is on course late in the month stays quiet.
-- "I spent nothing today", in the report and in the evening Telegram message.
-- Telegram's /today and /week show what is safe to spend.
-- Needs migration `0006_dashboard`, before the bot and the site.
+- The code is sorted into folders: one file for each screen, the rules shared by the app and the bot in `public/js/shared`, and the bot and the styles in several files. Nothing works differently because of it.
+- The new look, the payments and the rebuilt image reading of 2.1.0 are together in one version. The weekly report of all objectives has the new look too.
+
+## New look, types and month budgets (27 December 2026)
+
+- New look: white with pastel pink and round shapes. In every list, the colour of the round picture is the objective and the picture is the type. The app is light, unless Dark or Same as phone is chosen in Account.
+- Personal has a Food wallet with Groceries, Eating out, and Cafés & bars. Health is now Wellbeing, with Self-care, Medical and Fitness. Bills is split into Home bills, Phone and Subscriptions, in Family too. Existing labels are renamed or moved, and keep their spending.
+- A spending can be marked as paid for someone else. It keeps its type and counts in Giving. Words such as "mời bạn" or "dinner for friends" set it, and Telegram has a button for it.
+- "cho" (for) is no longer read as "chợ" (market), so "quà cho mẹ" is a gift.
+- Each month keeps its own budget. At 22:00 on the last day of a month, Telegram asks for the next one, and up to 3 more evenings while it isn't set. The budget can be kept in one tap or changed in the app.
+- Needs migration `0008_types_and_budgets`, then the bot, then the website.
+
+## Money in and out (27 December 2026)
+
+- The Spending and Money pages are now Money out and Money in. Money out lists the spending of all objectives together. Each row shows its objective and whether it matches a bank or Grab record. Filters show one objective, what needs checking, or what isn't counted.
+- Money in shows how much there is, from the newest balance of each bank account, and everything that came in.
+- Money moved between the person's own bank accounts counts as neither spending nor money in. Two notifications for the same amount, one out and one in, within 30 minutes are taken as a transfer, and so is one that names the other account. Any other can be marked in Telegram or the app, and changed back.
+- Quick add in the app finds the objective and label from the words, as Telegram does.
+- The bank's balance is compared between notifications. When money moved without a notification, the bot warns in Telegram and can save it as spending. The first notification only sets the starting balance.
+- `/money` in Telegram lists the last 7 days.
+- A payment typed after its notification was saved can be joined with it in one tap. A second app that is up to 3 hours late is asked about instead of counted again.
+- A refund whose description says the order was cancelled is read as money in.
+- The amount, description, balance and last 4 digits of the account are kept. The full text of a notification still isn't.
+- Needs migration `0007_money`. The website also gets the labelling of 26 December in its quick add.
+
+## Payments from iPhone notifications (bot only, 26 December 2026)
+
+- `/auto` in Telegram gives the steps and a private key for an iPhone shortcut (iOS 27 or later) that sends payment notifications to the bot. `/auto_off` stops it.
+- Fixed rules read Techcombank and Grab. MSB, Be and other apps are read when their text follows a common format, and the bot says so when it can't.
+- A payment announced by both a bank and Grab is saved once. When it isn't clear, the bot asks first. Money coming in is never saved, and a possible refund is pointed out.
+- Every notification that arrives is shown in Telegram, also when nothing is saved. Login codes are hidden and account numbers shortened.
+- Needs migration `0006_payments`. The website does not change.
 
 ## Telegram labelling (26 December 2026)
 
@@ -15,6 +41,13 @@
 - Business has a Meals label in Operations. Needs migration `0005_business_meals`.
 - Change label in Telegram can also move a spending to another objective, and the choice is remembered for the same words.
 - A spending that names no objective, and fits no label in the main one, goes to another objective with a fitting label, such as Ads in Business.
+
+## 2.1.0 (26 December 2026)
+
+- Reading images is rebuilt. In a photo, the paper is cut out, turned upright and flattened before it is read. Payment screens with a heading and value on one line, fees, tax and wrapped item names are understood. Handwriting still can't be read.
+- The spending and scan forms have an objective, which also decides the labels to choose from.
+- Splitting a receipt shares fees, tax and discounts between the labels, so it adds up to what was paid.
+- The weekly report can show one objective or all of them together.
 
 ## 2.0.1 (26 December 2026)
 
