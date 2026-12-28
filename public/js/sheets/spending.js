@@ -78,7 +78,15 @@ export const quickRow = (amount, note, label_id, objective_id) => ({
 
 // What it was, who it was for, and its objective. The types are the ones this
 // person uses most, and the rest are one tap away.
-const COMMON = ['Groceries', 'Eating out', 'Cafés & bars', 'Self-care', 'Transport', 'Shopping', 'Fun'];
+const COMMON = [
+  'Groceries',
+  'Eating out',
+  'Cafés & bars',
+  'Self-care',
+  'Transport',
+  'Shopping',
+  'Entertainment',
+];
 
 function kindPicker(row, note) {
   const box = h('div', {});

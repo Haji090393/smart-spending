@@ -21,17 +21,18 @@ const WORDS = {
     'icloud,google one,google photos,gg photos,google photo,gg photo,chatgpt,openai,claude,claudeai,claude ai,anthropic,netflix,spotify,youtube premium,apple com bill,subscription,subscriptions',
   'Transport|Shipping':
     'grab,be,xanh sm,xanhsm,green sm,greensm,gojek,taxi,xe om,xang,petrolimex,petrol,gas,gui xe,parking,xe buyt,bus,ve xe,metro,sua xe',
-  'Travel|Transport|Fun': 've tau,ve may bay,flight,train ticket',
-  'Travel|Outings|Fun': 'du lich,khach san,travel,hotel,booking',
-  'Self-care|Health|Fun':
+  'Travel|Transport|Entertainment|Fun': 've tau,ve may bay,flight,train ticket',
+  'Travel|Outings|Entertainment|Fun': 'du lich,khach san,travel,hotel,booking',
+  'Self-care|Health|Entertainment|Fun':
     'goi dau,massage,mat xa,spa,cat toc,lam toc,nhuom toc,uon toc,nail,nails,lam mong,haircut,hair wash,salon,barber,facial,cham soc da',
   'Medical|Medicine|Health': 'thuoc,nha thuoc,pharmacity,long chau,an khang,pharmacy,medicine',
   'Medical|Check-ups|Health': 'benh vien,phong kham,kham,kham benh,nha khoa,hospital,doctor,dentist',
   'Fitness|Gym|Health': 'gym,yoga,pilates',
   'Shopping|Toys & clothes':
     'shopee,lazada,tiki,tiktok,tiktok shop,uniqlo,quan ao,ao,giay,dep,my pham,clothes,shoes,skincare,cosmetics',
-  'Fun|Outings': 'xem phim,cgv,galaxy cinema,phim,karaoke,game,steam,movie,cinema,concert',
-  'Gifts|Fun': 'qua,qua tang,mung cuoi,gift',
+  'Entertainment|Fun|Outings':
+    'entertainment,fun,giai tri,xem phim,cgv,galaxy cinema,phim,karaoke,game,steam,movie,cinema,concert',
+  'Gifts|Entertainment|Fun': 'qua,qua tang,mung cuoi,gift',
   Parents: 'bieu bo me,bo me,ba me,parents',
   Charity: 'tu thien,quyen gop,donation,charity',
   'Courses|School fees': 'khoa hoc,hoc phi,course,tuition',

@@ -46,7 +46,7 @@ const NAMES = {
   cross: 'medical, medicine, health, check-ups',
   gym: 'fitness, gym',
   bag: 'shopping',
-  ticket: 'joy, fun, outings, events',
+  ticket: 'joy, entertainment, fun, outings, events',
   plane: 'travel',
   car: 'transport, shipping',
   gift: 'giving, gifts',

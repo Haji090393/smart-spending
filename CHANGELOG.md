@@ -7,6 +7,12 @@
 - Earlier months can be opened the same way. The weekly report is one tap away and works as before.
 - Only the website changes. No migration is needed.
 
+## Suggested labels (28 December 2026)
+
+- Personal and Family have an Entertainment label in Joy. In Personal it replaces Fun, and keeps its spending and limit.
+- Family has a Transport label in Home, and no longer suggests School fees.
+- Needs migration `0010_entertainment_transport`. It removes School fees from Family only where nothing uses it. `0009` is left for work on another branch.
+
 ## Clean structure (27 December 2026)
 
 - The code is sorted into folders: one file for each screen, the rules shared by the app and the bot in `public/js/shared`, and the bot and the styles in several files. Nothing works differently because of it.
