@@ -68,6 +68,10 @@ export const appOf = (text) => {
   );
 };
 
+// A card charge: "GD THE TREN INTERNET SO THE ... TAI <shop> + US APPCODE ...".
+// Only the shop says something, and "internet" would be taken for a bill.
+const CARD = /\bGD THE (?:TREN INTERNET )?SO THE\b(?:.*?\bTAI (.+?)(?= \+ [A-Z]{2}\b| APPCODE\b|$))?.*/i;
+
 // What a bank wrote about a payment, without account, card and order numbers.
 function description(lines) {
   const balance = lines.findIndex((l) => /so du|\bsd\b|balance/.test(plain(l)));
@@ -78,6 +82,7 @@ function description(lines) {
   return text
     .replace(/[\p{L}\p{N}]*\d[\d.*x/:-]{5,}[\p{L}\p{N}]*/gu, ' ')
     .replace(/\s+/g, ' ')
+    .replace(CARD, (all, shop) => shop ?? '')
     .replace(/[\s\-.]*(mã tham chiếu|ma tham chieu)[\s:\-.]*$/i, '')
     .replace(/^[\s\-.]+|[\s\-.]+$/g, '')
     .slice(0, 120);

@@ -28,6 +28,12 @@ test('a bank text names the shop, the service or the kind of payment', () => {
     'TIEN NUOC KH PB1234567': 'TIEN NUOC KH',
     'P - massage. Ma tham chieu: FT123456789': 'P - massage',
     'an trua be 3': 'an trua be 3',
+    'GD THE TREN INTERNET SO THE 400000...1111 NGAY 27/12/2026 TAI SOME SHOP + US APPCODE 91002 TID 31000010':
+      'SOME SHOP',
+    'GD THE SO THE 400000...1111 NGAY 27/12/2026 TAI WINMART APPCODE 91002': 'WINMART',
+    'GD THE TREN INTERNET SO THE 400000...1111 NGAY 27/12/2026 TAI OPENAI *CHATGPT + US APPCODE 91002':
+      'ChatGPT',
+    'GD THE TREN INTERNET SO THE 400000...1111 NGAY 27/12/2026 APPCODE 91002 TID 31000010': 'Techcombank',
   };
   for (const [text, note] of Object.entries(NOTES)) assert.equal(tcb(text).note, note, text);
   assert.deepEqual(
