@@ -1,5 +1,10 @@
 # Changelog
 
+## Online card payments (28 December 2026)
+
+- An online card payment from Techcombank is named after its shop. Before, the word "internet" in the bank's text put each of them in Home bills.
+- Only the bot changes. No migration is needed.
+
 ## Faster to open, and less to read (28 December 2026)
 
 - The app's own files are kept on the phone, so it opens without asking the server for them, also without a connection. A new version is fetched in the background and used the next time the app is opened or shown again. Spending is never kept this way.
