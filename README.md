@@ -8,7 +8,7 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 - **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 or 8 wallets for each objective. Each month has its own budget, and Telegram asks for the next one on the last evening of the month.
 - **Giving:** what you pay for someone else keeps its type, such as Eating out, and counts in Giving.
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
-- **Report:** each week against the goal, for one objective or all together, with tips from fixed rules, and each wallet against its plan.
+- **Report:** a month shows your bank balance, how fast you spend, what will be left over, and what changed in each category against your usual month, by objective. A week shows the goal, with tips from fixed rules, and each wallet against its plan.
 - **Supplies:** household items and when to restock them.
 - **Money in:** the balance of each bank account, and what came in, from phone notifications.
 - **Telegram:** log spending by message, name `business` or `family` anywhere in it to log there, and get an evening message with reminders, limits, supplies and the Sunday report.

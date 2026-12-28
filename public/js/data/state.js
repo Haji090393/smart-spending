@@ -11,7 +11,10 @@ export const reset = (user = null) =>
     user,
     tab: 'out',
     objective: null,
-    reportAll: false,
+    reportAll: true,
+    period: 'month',
+    reviewMonth: monthStart(today()),
+    review: [],
     wallet: null,
     setup: null,
     objectives: [],
@@ -99,7 +102,7 @@ export async function loadSpending() {
   const now = monthStart(today());
   const week = weekStart(today());
   const month = (from) => db.spendingsBetween(from, addDays(addMonths(from, 1), -1));
-  const [rows, thisMonth, weekRows, thisWeek, totals, movements, balances] = await Promise.all([
+  const [rows, thisMonth, weekRows, thisWeek, totals, movements, balances, review] = await Promise.all([
     month(state.month),
     state.month === now ? null : month(now),
     db.spendingsBetween(addDays(state.week, -7), addDays(state.week, 6)),
@@ -107,11 +110,14 @@ export async function loadSpending() {
     db.targetTotals(),
     db.movementsBetween(state.month, addDays(addMonths(state.month, 1), -1)),
     db.balances(),
+    // The monthly report compares with the 3 months before.
+    db.spendingsBetween(addMonths(state.reviewMonth, -3), addDays(addMonths(state.reviewMonth, 1), -1)),
   ]);
   Object.assign(state, {
     rows,
     movements,
     balances,
+    review,
     thisMonth: thisMonth ?? rows,
     weekRows,
     totals,

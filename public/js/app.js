@@ -9,7 +9,7 @@ import { beginSetup } from './screens/setup-draft.js';
 import { setupView } from './screens/setup.js';
 import { authView } from './screens/sign-in.js';
 import { suppliesView } from './screens/supplies.js';
-import { reportView } from './screens/weekly-report.js';
+import { reportView } from './screens/report.js';
 import { monthStart, today, weekStart } from './shared/dates.js';
 import { budgetDue } from './shared/plan.js';
 import { alertsSheet } from './sheets/alerts.js';
@@ -127,7 +127,12 @@ document.addEventListener('visibilitychange', () => {
   }
   if (state.setup) return; // would clear what is being typed
   // Spending may have been added in Telegram meanwhile.
-  if (shownOn !== today()) Object.assign(state, { month: monthStart(today()), week: weekStart(today()) });
+  if (shownOn !== today())
+    Object.assign(state, {
+      month: monthStart(today()),
+      reviewMonth: monthStart(today()),
+      week: weekStart(today()),
+    });
   shownOn = today();
   busy(null, async () => {
     await loadLists();

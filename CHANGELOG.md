@@ -1,5 +1,12 @@
 # Changelog
 
+## Monthly report (28 December 2026)
+
+- The report opens on the month. First three numbers: the bank balance, the speed of spending against the plan, and what will be left over. A tap shows how that is worked out.
+- Then what changed in each category against a usual month, grouped by objective. One objective on its own also shows why: how often, or how much each time.
+- Earlier months can be opened the same way. The weekly report is one tap away and works as before.
+- Only the website changes. No migration is needed.
+
 ## Clean structure (27 December 2026)
 
 - The code is sorted into folders: one file for each screen, the rules shared by the app and the bot in `public/js/shared`, and the bot and the styles in several files. Nothing works differently because of it.

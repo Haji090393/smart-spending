@@ -348,7 +348,7 @@ group('The types and budgets in a browser', {
     await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
     await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 }); await fits(); await shot('scan', '#sheet');
     assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.getByLabel('Objective').selectOption({ label: 'Business' }); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
-    await tap('Report'); await tap('All'); await page.getByText('By objective').waitFor(); assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await fits(); await shot('report-together');
+    await tap('Report'); await page.getByText('Where it went').waitFor(); await fits(); await shot('report-month'); await tap('Week'); await tap('All'); await page.getByText('By objective').waitFor(); assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await fits(); await shot('report-together');
     await page.getByRole('button', { name: /^Personal ?0đ/ }).click(); assert.equal(await page.getByText('By objective').count(), 0);
     // The reader writes notes about its settings and the image as errors.
     assert.deepEqual(errors.filter((e) => !/^(Warning: Parameter not found|Estimating resolution|Detected \d+ diacritics|Image too small|Line cannot)/.test(e)), []);

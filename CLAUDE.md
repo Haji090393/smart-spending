@@ -20,6 +20,9 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - **Given:** a spending paid for someone else (`spendings.given`). It keeps its label and counts in the wallet marked `giving`, which only Personal has.
 - **Month budget:** the amounts of one objective for one month, in `month_budgets`. A month without a row goes on with the newest row before it.
 - **Fixed cost:** a label such as rent. It counts in the month and stays out of the weekly goal.
+- **Speed:** everyday spending a day in a month, without fixed costs and large purchases (a tenth of the plan or more).
+- **Left over:** what stays of the plan at the end of the month at this speed, after fixed costs still to pay. It is not the bank balance.
+- **Usual:** the average of up to 3 full months before, over the same days.
 - **Target:** an amount to save with one label.
 
 ## Rules that must stay true
@@ -34,6 +37,9 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - Read amounts through `budgetAt()` and write them with `saveBudget()` in the app. `monthly_amount` and `weekly_goal` in `objectives`, and `monthly_amount` in `wallets`, are only the start for a month before any row.
 - The next month's budget is asked at 22:00 Vietnam time on the last day of a month, and on the first three days while it has no row.
 - "cho" means "for". Only "chợ" and "đi chợ" are the market.
+- Left over = left to spend − fixed costs still to pay − speed × days left, rounded to 10.000đ for each objective, so that the objectives add up. It is shown from day 7. A fixed cost without an amount is expected to cost what it did last month.
+- The bank balance is known for each account, not for each objective, so the report shows it only for this month and all objectives.
+- A category changed when it moved by more than 50.000đ and at least 10%. Fixed costs are compared only in a finished month.
 - A spending's objective comes from its label's wallet, then from its own `objective_id`, then the main objective.
 - Deleting a label or a wallet never deletes spending.
 - Images are read on the device and never uploaded.
@@ -49,13 +55,13 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/index.html` | The empty page. Every screen is built in JavaScript with `h()` |
 | `public/js/app.js` | Starting, navigation, and which screen is shown |
 | `public/js/screens/` | One file for each screen: Money out, Money in, Budget, the budget of a new month, Report, Supplies, setup, signing in |
-| `public/js/sheets/` | What slides up over a screen: a spending, a scanned image, favourites, a bank movement, editing the budget, alerts, account |
+| `public/js/sheets/` | What slides up over a screen: a spending, a scanned image, favourites, a bank movement, what is left over, editing the budget, alerts, account |
 | `public/js/shared/` | The rules, used by the app **and** the bot. They must not use browser features |
 | `public/js/data/` | `db.js` talks to Supabase. `state.js` holds what the app knows and loads it |
 | `public/js/ui/` | `ui.js` builds elements, rows and sheets. `inputs.js` has inputs that several screens share. `icons.js` has the picture of each type |
 | `public/js/images/` | `ocr.js` finds, turns and flattens the paper in a photo and reads it in four ways. `receipt.js` turns that text into details, which the readings vote on |
 | `public/js/theme.js` | The light or dark choice. A plain script in the head, so that it runs before the page is drawn |
-| `public/css/` | `base`, `components`, `forms`, `frame`, `setup`. Loaded in that order, and later files win |
+| `public/css/` | `base`, `components`, `forms`, `frame`, `report`, `setup`. Loaded in that order, and later files win |
 | `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `schedule.ts` the evening messages |
 | `supabase/migrations/` | The database, in order. Never change one that was applied |
 | `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios through the bot, the database and the app |
@@ -67,6 +73,7 @@ In `public/js/shared`:
 | `plan.js` | The sums over objectives, wallets, labels and month budgets |
 | `templates.js` | The objectives there are, and the wallets and labels suggested for each |
 | `placing.js`, `labels.js` | Finding the objective and the label from words |
+| `insight.js` | The monthly report: speed, left over, and what changed. Only the app uses it |
 | `report.js`, `alerts.js` | Weekly report, limits, evening message |
 | `payments.js` | Reading payment notifications, and the list of money in and out |
 | `money.js`, `dates.js` | Reading amounts, and dates |

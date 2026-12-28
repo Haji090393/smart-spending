@@ -1,0 +1,239 @@
+/* The monthly report: its period, its figures, and what changed. */
+.switch {
+  display: flex;
+  background: var(--fill);
+  border-radius: 26px;
+  padding: 4px;
+}
+.switch button {
+  min-height: 44px;
+  padding: 0 16px;
+  background: none;
+  color: var(--soft);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+.switch [aria-pressed='true'] {
+  background: var(--main);
+  color: var(--on-main);
+  font-weight: 600;
+}
+.advice {
+  border-top: 1px solid var(--track);
+  padding-top: 12px;
+}
+.hero > .advice {
+  margin-top: 12px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+main > .hero + .facts {
+  margin-top: 10px;
+}
+.fact {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  background: var(--fill);
+  border-radius: 24px;
+  padding: 16px;
+  font-weight: 400;
+  text-align: left;
+}
+.fact:only-child {
+  grid-column: 1 / -1;
+}
+.fact h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.fact > b {
+  font-size: 1.5rem;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+@media (max-width: 380px) {
+  .fact {
+    padding: 14px;
+  }
+  .fact > b {
+    font-size: 1.3rem;
+  }
+}
+.speed {
+  position: relative;
+  display: block;
+  height: 8px;
+  margin: 8px 0 4px;
+  border-radius: 4px;
+  background: var(--track);
+}
+.speed i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--personal-text);
+}
+.speed s {
+  position: absolute;
+  top: -4px;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+main > .heading {
+  margin-top: 28px;
+  align-items: baseline;
+}
+.heading h2 {
+  font-size: 1.375rem;
+}
+.heading span {
+  font-size: 0.875rem;
+}
+.group {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.group h3 {
+  font-size: 1.0625rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group .between > .soft {
+  font-size: 0.875rem;
+}
+.group .pill {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.change {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+}
+.change b {
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.change .grow b {
+  display: block;
+}
+.change small {
+  display: block;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.change > b {
+  min-width: 48px;
+  text-align: right;
+}
+/* Right of the line is more than usual, left is less. */
+.sway {
+  position: relative;
+  flex: none;
+  width: 80px;
+  height: 20px;
+  background: linear-gradient(var(--soft), var(--soft)) center / 1px 100% no-repeat;
+}
+.sway i {
+  position: absolute;
+  top: 5px;
+  height: 10px;
+}
+.sway .more {
+  left: 50%;
+  border-radius: 0 5px 5px 0;
+}
+.sway .less {
+  right: 50%;
+  border-radius: 5px 0 0 5px;
+}
+.personal .more {
+  background: var(--personal-text);
+}
+.family .more {
+  background: var(--family-text);
+}
+.business .more {
+  background: var(--business-text);
+}
+.personal .less {
+  background: var(--personal-bar);
+}
+.family .less {
+  background: var(--family-bar);
+}
+.business .less {
+  background: var(--business-bar);
+}
+summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-left: 54px;
+  color: var(--soft);
+  font-size: 0.875rem;
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin: -4px 0 0 9px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+[open] > summary::after {
+  margin-top: 4px;
+  transform: rotate(225deg);
+}
+.sums li {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sums .last {
+  border-top: 2px solid var(--ink);
+  border-bottom: 0;
+  font-weight: 700;
+}
+.sums .pill {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.sums + .hint {
+  margin-top: 14px;
+}
+/* The objectives stay on one line under the period. */
+.between:has(> .switch) + .chips {
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+}
+.between:has(> .switch) + .chips button {
+  padding-inline: 12px;
+}
+@media (max-width: 380px) {
+  .between:has(> .switch) + .chips button {
+    padding-inline: 10px;
+    font-size: 0.86rem;
+  }
+}
+.hero .link:has(+ .advice) {
+  min-height: 0;
+  padding: 4px 0;
+}

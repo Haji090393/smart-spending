@@ -4,13 +4,12 @@ import { addDays, formatDay, today } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
 import { combine, limitsOf, scopes } from '../shared/plan.js';
 import { limitState, sum, weeklyReport } from '../shared/report.js';
-import { labelTile, objectiveTabs } from '../ui/inputs.js';
+import { labelTile } from '../ui/inputs.js';
 import { big, busy, h, icon, meter, ruled, section } from '../ui/ui.js';
 import { walletReport } from './budget.js';
 
-export function reportView() {
+export function weekView(all) {
   const every = scopes(state);
-  const all = state.reportAll && every.length > 1;
   const one = scope();
   const s = all ? combine(every) : { ...one, limits: limitsOf(one), goal: one.objective.weekly_goal };
   const look = all ? '' : one.objective.kind;
@@ -41,17 +40,6 @@ export function reportView() {
     });
   const over = limitState(r.total, r.goal) === 'over' ? 'over' : '';
   return [
-    h('h1', {}, 'Weekly report'),
-    every.length > 1 &&
-      objectiveTabs({
-        all: {
-          on: all,
-          pick: () => {
-            state.reportAll = true;
-            app.render();
-          },
-        },
-      }),
     h(
       'div',
       { class: 'month' },
