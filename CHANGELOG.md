@@ -1,5 +1,14 @@
 # Changelog
 
+## Faster to open, and less to read (28 December 2026)
+
+- The app's own files are kept on the phone, so it opens without asking the server for them, also without a connection. A new version is fetched in the background and used the next time the app is opened or shown again. Spending is never kept this way.
+- Opening the app asks for each day of spending once, not up to 5 times.
+- Money out starts with what is left to spend this month, over all objectives with a monthly amount.
+- In To check, a label that was guessed right is confirmed in one tap.
+- Spending without a bank record no longer says so in the list. The filters stay on one line.
+- Only the website changes. No migration is needed.
+
 ## Monthly report (28 December 2026)
 
 - The report opens on the month. First three numbers: the bank balance, the speed of spending against the plan, and what will be left over. A tap shows how that is worked out.

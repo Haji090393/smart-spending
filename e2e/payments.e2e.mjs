@@ -319,10 +319,11 @@ async function openApp(browser, p, { width = 360, dark = false, at, path = '' } 
     page, errors, close: () => context.close(),
     tap: (name) => page.getByRole('button', { name, exact: true }).first().click(),
     // The names of what is wider than the page.
-    fits: async () => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('main *, #tabs *')].filter((e) => !e.closest('.sr') && e.getBoundingClientRect().right > innerWidth).map((e) => `${e.className || e.tagName} ${e.textContent.slice(0, 30)}`)), []),
+    fits: async () => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('main *, #tabs *')].filter((e) => !e.closest('.sr, .hero + .chips') && e.getBoundingClientRect().right > innerWidth).map((e) => `${e.className || e.tagName} ${e.textContent.slice(0, 30)}`)), []),
     shot: async (name, selector) => { await page.evaluate(() => { document.querySelector('#tabs').style.position = 'static'; const t = document.querySelector('#toast'); if (t.matches(':popover-open')) t.hidePopover(); }); const path = `${LAB}/${name}-${dark ? 'dark' : 'light'}.png`; if (selector) await page.screenshot({ path }); else await page.screenshot({ path, fullPage: true }); await page.evaluate(() => { document.querySelector('#tabs').style.position = ''; }); },
   };
 }
+const tapAgain = (page) => page.getByRole('button', { name: 'Try again' }).click();
 const inBrowser = async (work) => { const browser = await createRequire('/')('playwright').chromium.launch(); try { await work(browser); } finally { await browser.close(); } };
 
 // One value from this person's newest spending.
@@ -417,7 +418,7 @@ group('Paybacks and checks in a browser', {
     const { page, errors, tap, fits, shot } = await openApp(browser, p); const sheet = page.locator('#sheet');
     await page.getByRole('button', { name: 'To check (3)' }).click(); await fits(); await shot('check'); assert.equal(await page.locator('#tabs .count').textContent(), '3');
     assert.ok(await page.evaluate(() => { const t = document.querySelector('#tabs'), c = t.querySelector('.count'); c.textContent = '38'; const right = t.lastElementChild.getBoundingClientRect().right, edge = t.getBoundingClientRect().right; c.textContent = '3'; return right <= edge; }), 'the tabs hold a count of two digits');
-    await page.getByRole('button', { name: /highlands/ }).click(); await tap('Save'); await page.getByText('Changes saved.').waitFor(); await page.getByRole('button', { name: 'To check (2)' }).waitFor(); await tap('All');
+    assert.equal(await page.getByRole('button', { name: /^Yes, / }).count(), 2); await tap('Yes, Cafés & bars'); await page.getByText('Kept as Cafés & bars.').waitFor(); await page.getByRole('button', { name: 'To check (2)' }).waitFor(); assert.equal(sql(`select guessed or not checked from spendings where user_id = '${p.id}' and note = 'highlands'`), 'f'); await tap('All');
     await page.getByRole('button', { name: /nha hang/ }).click(); await sheet.getByText('They’ll pay me back').click(); await tap('Save'); await page.getByText('Enter your own share').waitFor(); await sheet.getByLabel('Your own share').fill('200k'); await fits(); await sheet.getByText('Who was it for?').evaluate((e) => { e.closest('dialog').scrollTop += e.getBoundingClientRect().top - 220; }); await shot('share', '#sheet'); await tap('Save'); await page.getByText('Your share of 600.000đ').waitFor(); assert.equal(owes(p).split(', ')[0], '200000+400000'); await shot('shared');
     await tap('Money in'); await page.getByRole('heading', { name: 'Owed to you' }).waitFor(); await fits(); await shot('owed'); assert.equal(await page.locator('main .big').textContent(), '5.325.000đ');
     await page.getByRole('button', { name: /LAN CK/ }).click(); await shot('friend', '#sheet'); await tap('Yes, for this bill'); await page.getByText(/250\.000đ paid back for nha hang voi ban/).first().waitFor(); assert.equal(back(p), 'nha hang voi ban 150000');
@@ -501,6 +502,15 @@ group('The types and budgets in a browser', {
 });
 
 group('The app in a browser', {
+  'Opens from the phone without a connection, and asks for each day once': (p) => inBrowser(async (browser) => {
+    planned(p); await p.say('45k lunch');
+    const { page, close } = await openApp(browser, p, { path: '' }); const asked = [];
+    page.on('request', (r) => r.url().includes('/rest/v1/') && r.method() === 'GET' && asked.push(new URL(r.url()).pathname.split('/').pop()));
+    await page.goto('http://127.0.0.1:4173/'); await page.getByText('Left to spend in').waitFor();
+    assert.equal(asked.filter((t) => t === 'spendings').length, 2, 'the days, and the latest choices'); assert.equal(asked.filter((t) => t === 'movements').length, 1);
+    await page.evaluate(() => navigator.serviceWorker.ready); await page.context().setOffline(true); await page.reload();
+    await page.getByText('No connection. Check your internet and try again.').first().waitFor(); await page.context().setOffline(false); await tapAgain(page); await page.getByText('Left to spend in').waitFor(); await close();
+  }),
   'Money out and Money in, at 360 px, light and dark': async (p) => {
     await p.tcb(12000000, 15000000, 'CONG TY ABC <b>luong</b>'); await p.msb(-1000, 2000000, 'phi'); await p.press('Undo');
     await p.tcb(-3000000, 12000000, 'chuyen tien'); await p.msb(3000000, 5000000, 'chuyen tien');

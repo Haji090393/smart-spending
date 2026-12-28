@@ -77,6 +77,14 @@ export async function saveSpending(rows, { undo = false } = {}) {
   );
 }
 
+// The label that the bot guessed is right: no need to open the spending.
+export async function confirmLabel(row) {
+  const saved = await db.update('spendings', row.id, { guessed: false, checked: true });
+  state.choices = [saved, ...state.choices];
+  await refresh();
+  toast(`Kept as ${labelName(row.label_id)}.`);
+}
+
 export const quickRow = (amount, note, label_id, objective_id) => ({
   amount,
   note: note.slice(0, 500),

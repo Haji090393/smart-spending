@@ -53,6 +53,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Only the amount, description, balance and last 4 digits of the account are kept, in `payments`. Login codes are never shown.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
+- `sw.js` keeps the app's files on the phone, so a phone can use the version before for one more visit. Migrations must stay safe for it. It keeps no spending, and is left out on `localhost`; use `127.0.0.1` to try it.
 - Text goes on the page through `h()` in `ui/ui.js`, never as HTML.
 
 ## Where things are
@@ -70,6 +71,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/js/theme.js` | The light or dark choice. A plain script in the head, so that it runs before the page is drawn |
 | `public/css/` | `base`, `components`, `forms`, `frame`, `report`, `setup`. Loaded in that order, and later files win |
 | `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `paybacks.ts` what friends owe, `monthly.ts` payments that return, `review.ts` To check and cash, `schedule.ts` the evening messages |
+| `scripts/` | `build.mjs` copies the libraries and writes `public/sw.js` from `sw.js`, with a version that changes with any file. `serve.mjs` is the local server |
 | `supabase/migrations/` | The database, in order. Never change one that was applied |
 | `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios through the bot, the database and the app |
 

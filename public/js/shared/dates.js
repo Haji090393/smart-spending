@@ -20,5 +20,15 @@ export const addMonths = (day, n) => {
   return iso(d);
 };
 export const daysInMonth = (day) => daysBetween(monthStart(day), addMonths(day, 1));
+// Joins ranges of days that overlap or touch, so that no day is asked for twice.
+export function joinRanges(ranges) {
+  const joined = [];
+  for (const [from, to] of [...ranges].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const last = joined.at(-1);
+    if (last && from <= addDays(last[1], 1)) last[1] = last[1] > to ? last[1] : to;
+    else joined.push([from, to]);
+  }
+  return joined;
+}
 export const formatDay = (day, options = { weekday: 'short', day: 'numeric', month: 'short' }) =>
   toDate(day).toLocaleDateString('en-GB', options);

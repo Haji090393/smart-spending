@@ -1,6 +1,7 @@
 // Starts the app: signing in, the five screens, and moving between them.
 import * as db from './data/db.js';
 import { app, loadLists, loadSpending, refresh, reset, state } from './data/state.js';
+import { useNewVersion } from './data/updates.js';
 import { budgetView } from './screens/budget.js';
 import { moneyInView } from './screens/money-in.js';
 import { checkList } from './screens/money-list.js';
@@ -26,9 +27,8 @@ async function start(user) {
   reset(user);
   view.replaceChildren(h('p', { class: 'empty' }, 'Loading…'));
   try {
-    const settings = await db.loadSettings();
+    const [settings] = await Promise.all([db.loadSettings(), loadLists(), loadSpending()]);
     state.settings = settings ?? {};
-    await Promise.all([loadLists(), loadSpending()]);
     // A new account starts with the setup, and an unfinished one goes on.
     if (settings?.setup?.step) state.setup = settings.setup;
     else if (!settings) {
@@ -115,6 +115,9 @@ db.auth.onAuthStateChange((event, session) => {
   });
 });
 
+const typing = () =>
+  [...view.querySelectorAll('input:not([type=file]), textarea')].some((i) => i.value !== i.defaultValue);
+
 // Catches up when the app is shown again, which can be days later.
 let shownOn = today();
 
@@ -128,7 +131,8 @@ document.addEventListener('visibilitychange', () => {
       });
     return;
   }
-  if (state.setup) return; // would clear what is being typed
+  if (state.setup || typing()) return; // would clear what is being typed
+  if (useNewVersion()) return;
   // Spending may have been added in Telegram meanwhile.
   if (shownOn !== today())
     Object.assign(state, {
