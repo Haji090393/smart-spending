@@ -71,6 +71,10 @@ test('spending goes to the right objective and label, and corrections are rememb
   assert.equal(pick('xyz for business'), 'business');
   assert.equal(pick('xyz'), 'personal');
   const chose = (note, label_id) => ({ shop: '', note, label_id });
+  assert.equal(pick('grab for family'), 'family/Home/Transport');
+  assert.equal(pick('xem phim cho gia đình'), 'family/Joy/Entertainment');
+  assert.equal(pick('cgv'), 'personal/Joy/Entertainment');
+  assert.equal(pick('fun'), 'personal/Joy/Entertainment');
   // A correction moves the same words, also inside a longer note.
   const moved = [chose('client coffee', 'business/Operations/Meals'), chose('client coffee', 'personal/Essentials/Food & drink')];
   assert.equal(pick('client coffee', moved), 'business/Operations/Meals');
@@ -108,9 +112,10 @@ test('labels come from past choices, then names, then keywords', () => {
   const labels = TEMPLATES.personal.flatMap((w) => w.labels).map((l) => ({ ...l, id: l.name }));
   assert.equal(suggestLabel('Nước giặt túi 3,6L', labels), 'Laundry & home');
   assert.equal(suggestLabel('Cà phê sữa', labels), 'Food & drink');
-  assert.equal(suggestLabel('Cà phê sữa', labels, [{ shop: '', note: 'cà phê sữa', label_id: 'Fun' }]), 'Fun');
+  assert.equal(suggestLabel('Cà phê sữa', labels, [{ shop: '', note: 'cà phê sữa', label_id: 'Shopping' }]), 'Shopping');
   assert.equal(suggestLabel('Pets food', [{ id: 'p', name: 'Pets' }]), 'p');
   assert.equal(suggestLabel('xyz', labels), null);
+  assert.equal(suggestLabel('karaoke', [{ id: 'f', name: 'Fun' }]), 'f');
   // Labels from version 1, and other objectives, get the nearest one they have.
   assert.equal(suggestLabel('thuốc cảm', labels), 'Medicine');
   assert.equal(suggestLabel('thuốc cảm', [{ id: 'h', name: 'Health' }]), 'h');

@@ -1,5 +1,11 @@
 # Changelog
 
+## Suggested labels (28 December 2026)
+
+- Personal and Family have an Entertainment label in Joy. In Personal it replaces Fun, and keeps its spending and limit.
+- Family has a Transport label in Home, and no longer suggests School fees.
+- Needs migration `0006_entertainment_transport`. It removes School fees from Family only where nothing uses it.
+
 ## Telegram labelling (26 December 2026)
 
 - A message can name its objective anywhere: `2tr lunch for business` goes to Business.
