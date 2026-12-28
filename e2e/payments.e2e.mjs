@@ -325,13 +325,116 @@ async function openApp(browser, p, { width = 360, dark = false, at, path = '' } 
 }
 const inBrowser = async (work) => { const browser = await createRequire('/')('playwright').chromium.launch(); try { await work(browser); } finally { await browser.close(); } };
 
+// One value from this person's newest spending.
+const newest = (p, what) => sql(`select ${what} from spendings s left join labels l on l.id = s.label_id left join objectives o on o.id = s.objective_id where s.user_id = '${p.id}' order by s.created_at desc limit 1`);
+const owes = (p) => sql(`select string_agg(amount || '+' || owed, ', ' order by created_at) from spendings where user_id = '${p.id}'`);
+const back = (p) => sql(`select string_agg(name || ' ' || remaining, ', ') from debts where user_id = '${p.id}' and remaining > 0`);
+const services = (p) => { planned(p); sql(`insert into labels (user_id, wallet_id, name, fixed, position) select '${p.id}', id, l, true, 9 from wallets, unnest(array['Subscriptions', 'Home bills', 'Phone']) l where user_id = '${p.id}' and name = 'Essentials'`); };
+
+group('Shops, bills and subscriptions', {
+  'Shopee, TikTok, Green SM and Be are named from the bank text': async (p) => {
+    services(p);
+    for (const [i, [text, note, label]] of [['SHOPEE 2612ABC', 'Shopee', 'Shopping'], ['TIKTOK SHOP 99', 'TikTok Shop', 'Shopping'], ['XANH SM 1122', 'Green SM', 'Transport'], ['BE GROUP 1122', 'Be', 'Transport'], ['OPENAI *CHATGPT SUBSCR', 'ChatGPT', 'Subscriptions'], ['ANTHROPIC* CLAUDE SUB', 'Claude', 'Subscriptions'], ['Viettel nap dien thoai', 'Viettel nap dien thoai', 'Phone']].entries()) { await p.tcb(-10000 - i, 5000000 - (i + 1) * 10000, text); assert.equal(newest(p, "s.note || ' / ' || l.name"), `${note} / ${label}`); }
+  },
+  'A water bill goes to Family': async (p) => {
+    services(p); sql(`insert into objectives (user_id, kind, position) values ('${p.id}', 'family', 2); insert into wallets (user_id, objective_id, name) select '${p.id}', id, 'Home' from objectives where user_id = '${p.id}' and kind = 'family'; insert into labels (user_id, wallet_id, name) select '${p.id}', id, 'Home bills' from wallets where user_id = '${p.id}' and name = 'Home'`);
+    await p.tcb(-210000, 700000, 'TIEN NUOC KH PB1234567'); assert.equal(newest(p, "o.kind || ' ' || l.name"), 'family Home bills'); await p.tcb(-510000, 190000, 'TIEN DIEN PB1234567'); assert.equal(newest(p, "o.kind || ' ' || l.name"), 'personal Home bills');
+  },
+  'Shopee’s own notification and the bank: counted once': async (p) => { await p.tcb(-99000, 900000, 'SHOPEE 2612ABC'); await p.notify('Shopee', 'Thanh toán thành công', 'Đã thanh toán 99.000đ'); assert.equal(p.spending(), '99000 Shopee'); },
+  'An Apple charge is named once, and known the next month': async (p) => {
+    services(p); await p.tcb(-79000, 900000, 'APPLE.COM/BILL'); assert.match(texts(p.read()), /What was this Apple charge for/); await p.press('iCloud'); assert.equal(newest(p, "s.note || ' / ' || l.name || ' ' || s.guessed"), 'iCloud / Subscriptions false');
+    await p.tcb(-499000, 401000, 'APPLE.COM/BILL'); await p.press('ChatGPT'); p.age('31 days'); sql(`update spendings set spent_on = spent_on - 31 where user_id = '${p.id}'; update monthly_payments set last_on = last_on - 31 where user_id = '${p.id}'`); p.read();
+    await p.tcb(-80000, 321000, 'APPLE.COM/BILL'); const t = texts(p.read()); assert.match(t, /iCloud/); assert.doesNotMatch(t, /What was this|went up/); await p.tcb(-550000, 100000, 'APPLE.COM/BILL'); assert.match(texts(p.read()), /ChatGPT went up from 499\.000đ to 550\.000đ/);
+  },
+  'A second payment a month later: asked once, then known': async (p) => {
+    services(p); await p.tcb(-210000, 900000, 'INTERNET NHA'); p.age('30 days'); sql(`update spendings set spent_on = spent_on - 30 where user_id = '${p.id}'`); p.read(); await p.tcb(-210000, 690000, 'INTERNET NHA'); assert.match(texts(p.read()), /Is it a monthly payment/); await p.press('Yes, monthly'); await p.press('Yes, monthly').catch(() => {}); assert.equal(sql(`select count(*) from monthly_payments where user_id = '${p.id}' and active`), '1');
+  },
+  'A monthly payment that doesn’t come is told once': async (p) => {
+    sql(`insert into monthly_payments (user_id, name, match, amount, day, last_on) values ('${p.id}', 'iCloud', 'apple', 79000, 25, '2026-12-25')`);
+    try { for (const [at, seen] of [['2027-01-27', 0], ['2027-01-28', 1], ['2027-01-29', 0]]) { botClock(`${at}T22:00:00+07:00`); await cron('night'); assert.equal((texts(p.read()).match(/iCloud usually comes around day 25/g) ?? []).length, seen, at); } } finally { botClock(); }
+  },
+});
+
+group('Friends who pay back', {
+  'Half is mine, and a friend pays the rest to the bank': async (p) => {
+    planned(p); await p.tcb(-600000, 1000000, 'nha hang'); await p.press('They’ll pay me back'); await p.press('Half, 300.000đ'); assert.match(texts(p.read()), /Your share: 300\.000đ\. Friends pay back 300\.000đ/); assert.equal(owes(p), '300000+300000');
+    await p.msb(300000, 1300000, 'LAN CHUYEN TIEN'); assert.match(texts(p.read()), /Is a friend paying you back/);
+  },
+  'Part, then more than the rest: the extra is money in, and Undo takes it back': async (p) => {
+    planned(p); await p.tcb(-600000, 1000000, 'nha hang'); await p.press('They’ll pay me back'); await p.press('A third, 200.000đ');
+    await p.tcb(150000, 1150000, 'LAN CK'); p.read(); await p.press('For nha hang, 400.000đ owed'); assert.match(texts(p.read()), /150\.000đ paid back for nha hang\. 250\.000đ is still owed/); assert.equal(back(p), 'nha hang 250000');
+    await p.tcb(300000, 1450000, 'MAI CK'); p.read(); await p.press('For nha hang, 250.000đ owed'); assert.match(texts(p.read()), /Nothing is owed any more\. The other 50\.000đ is money in/);
+    let m = await p.money(); assert.deepEqual([m.in, m.out, m.check], [50000, 200000, []]); await p.press('Undo'); m = await p.money(); assert.deepEqual([m.in, m.out], [300000, 200000]); assert.equal(back(p), 'nha hang 250000');
+  },
+  'Not marked before: chosen when the money comes': async (p) => {
+    planned(p); await p.tcb(-600000, 1000000, 'nha hang'); await p.tcb(400000, 1400000, 'LAN CK'); await p.press('A friend paid me back'); const shown = p.read().at(-1).reply_markup.inline_keyboard.flat(); assert.match(shown[0].text, /^nha hang, 600\.000đ/); await p.press(shown[0].text);
+    assert.equal(owes(p), '200000+400000'); const m = await p.money(); assert.deepEqual([m.in, m.out], [0, 200000]); await p.press('Undo'); assert.equal(owes(p), '600000+0');
+  },
+  'In cash, or never': async (p) => {
+    planned(p); await p.say('600k dinner'); await p.press('They’ll pay me back'); await p.press('Nothing, they pay it all'); await p.say('300k taxi'); await p.press('They’ll pay me back'); await p.press('Half, 150.000đ'); p.read(); await p.say('/owed'); assert.match(texts(p.read()), /Owed to you: 750\.000đ/);
+    await p.press('Won’t be paid back'); const after = owes(p); assert.ok(['600000+0, 150000+150000', '0+600000, 300000+0'].includes(after), after); await p.say('/owed'); await p.press('Paid in cash'); assert.equal(back(p), ''); await p.say('/owed'); assert.match(texts(p.read()), /Nobody owes you/);
+  },
+  'A shared bill that was typed first is still found by its notification': async (p) => { planned(p); await p.say('600k dinner'); await p.press('They’ll pay me back'); await p.press('Half, 300.000đ'); await p.tcb(-600000, 400000, 'QR NHA HANG'); assert.match(texts(p.read()), /logged the same amount/); await p.press('No'); assert.equal((await p.money()).out, 300000); },
+  'Money marked as an own transfer pays nothing back': async (p) => { planned(p); await p.tcb(-600000, 1000000, 'nha hang'); await p.tcb(400000, 1400000, 'LAN CK'); await p.press('A friend paid me back'); await p.press(p.read().at(-1).reply_markup.inline_keyboard[0][0].text); sql(`select mark_transfer(id, true, '${p.id}') from payments where user_id = '${p.id}' and incoming`); assert.equal(owes(p), '600000+0'); },
+  'Removing the bill leaves the money as money in': async (p) => { planned(p); await p.say('600k dinner'); await p.press('They’ll pay me back'); await p.press('Half, 300.000đ'); await p.tcb(300000, 900000, 'LAN CK'); await p.press('For dinner, 300.000đ owed'); sql(`delete from spendings where user_id = '${p.id}'`); const m = await p.money(); assert.deepEqual([m.in, m.out], [300000, 0]); },
+  'Nobody can touch another person’s bill': async (p) => {
+    const other = person(); await p.say('600k dinner'); const id = newest(p, 's.id'); const call = (name, body) => fetch(`http://127.0.0.1:3001/rpc/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${sign({ role: 'authenticated', sub: other.id })}` }, body: JSON.stringify(body) });
+    await call('set_owed', { p_id: id, p_owed: 300000, p_user: p.id }); await call('pay_back', { p_spending: id, p_amount: 5, p_user: p.id }); assert.equal(owes(p), '600000+0'); assert.ok((await call('mark_cash', { p_id: id, p_user: p.id })).status >= 400); await p.press('They’ll pay me back'); await p.press('Half, 300.000đ'); assert.equal((await other.get('debts'))[1].length, 0); assert.equal((await p.get('debts'))[1].length, 1);
+  },
+});
+
+group('To check, and the message at 22:00', {
+  'A guess for a new shop is counted until it is confirmed': async (p) => {
+    planned(p); await p.tcb(-55000, 900000, 'highlands'); await p.tcb(-60000, 840000, 'highlands'); await p.tcb(-70000, 770000, 'qwerty'); p.read(); await cron('night'); const asked = p.read(); assert.match(texts(asked), /3 to check/); await cron('night'); assert.equal(p.read().length, 0);
+    await p.press('Check them now'); assert.match(texts(p.read()), /3 to check[\s\S]*Needs a label[\s\S]*Is this label right\? Cafés & bars/); await p.press('It’s right'); await p.say('/check'); assert.match(texts(p.read()), /1 to check/); await p.press('No label'); await p.say('/check'); assert.match(texts(p.read()), /Nothing to check/);
+    await p.tcb(-55000, 715000, 'highlands'); assert.equal(newest(p, 's.guessed'), 'f');
+  },
+  'Choosing another label is an answer too': async (p) => { planned(p); await p.tcb(-55000, 900000, 'highlands'); await p.press('Change label'); await p.press('Eating out'); await p.say('/check'); assert.match(texts(p.read()), /Nothing to check/); },
+  'An open question and missing money can be answered from the list': async (p) => {
+    planned(p); await p.tcb(-300000, 700000, 'NAP TIEN VAO VI MOMO'); p.read(); await p.say('/check'); assert.match(texts(p.read()), /1 to check/); await p.press('No'); await p.tcb(-10000, 658000, 'highlands'); await p.press('Change label'); await p.press('Eating out'); await wait(GAP_WAIT + 300); p.read(); await p.say('/check'); assert.match(texts(p.read()), /32\.000đ · Missing/); await p.press('Leave it out'); await p.say('/check'); assert.match(texts(p.read()), /Nothing to check/);
+  },
+  'Quiet when nothing is open, and when it is turned off': async (p) => { try { botClock('2026-12-28T22:00:00+07:00'); await cron('night'); assert.equal(p.read().length, 0); planned(p); await p.tcb(-70000, 770000, 'qwerty'); p.read(); sql(`update settings set alert_check = false where user_id = '${p.id}'`); botClock('2026-12-29T22:00:00+07:00'); await cron('night'); assert.equal(p.read().length, 0); } finally { botClock(); } },
+  'On the last day, what is left to check comes before the budget': async (p) => { planned(p); await p.tcb(-70000, 770000, 'qwerty'); p.read(); try { botClock('2026-12-31T22:00:00+07:00'); await cron('night'); const t = texts(p.read()); assert.ok(t.indexOf('1 to check') >= 0 && t.indexOf('1 to check') < t.indexOf('January starts tomorrow'), t); } finally { botClock(); } },
+});
+
+group('Cash', {
+  'On Sunday the bot asks for the cash and lists what is owed': async (p) => {
+    planned(p); await p.say('600k dinner'); await p.press('They’ll pay me back'); await p.press('Half, 300.000đ'); p.read();
+    try { botClock('2027-01-02T22:00:00+07:00'); await cron('night'); assert.doesNotMatch(texts(p.read()), /cash/); botClock('2027-01-03T22:00:00+07:00'); await cron('night'); const t = texts(p.read()); assert.match(t, /Owed to you: 300\.000đ/); assert.match(t, /how much cash do you have now/); } finally { botClock(); }
+  },
+  'What went out without being logged can be saved, once': async (p) => {
+    planned(p); await p.say('cash 500k'); assert.match(texts(p.read()), /You have 500\.000đ in cash\.$/); await p.say('50k banh mi'); await p.tcb(-90000, 900000, 'highlands'); await p.tcb(-200000, 700000, 'RUT TIEN ATM'); assert.match(texts(p.read()), /200\.000đ taken out as cash/);
+    await p.say('cash 400k'); assert.match(texts(p.read()), /250\.000đ went out without being logged/); await p.press('Save it as spending'); await p.press('Save it as spending').catch(() => {}); const m = await p.money(); assert.equal(m.out, 390000); await p.say('tiền mặt 400k'); assert.match(texts(p.read()), /You have 400\.000đ in cash\.$/);
+  },
+  'A withdrawal is not spending, never pairs with other money, and can be corrected': async (p) => {
+    await p.tcb(-300000, 700000, 'RUT TIEN ATM'); assert.equal(p.spending(), ''); let m = await p.money(); assert.deepEqual([m.in, m.out, m.rows[0].name], [0, 0, 'Cash withdrawal']); await p.msb(300000, 800000, 'LAN CK'); m = await p.money(); assert.equal(m.in, 300000); await p.press('It wasn’t cash'); assert.equal(p.spending(), '300000 Cash withdrawal'); assert.equal((await p.money()).out, 300000);
+  },
+});
+
+group('Paybacks and checks in a browser', {
+  'Share a bill, get it back, clear the checks, at 360 px, light and dark': (p) => inBrowser(async (browser) => {
+    planned(p); await p.tcb(-600000, 5000000, 'nha hang voi ban'); await p.tcb(-55000, 4945000, 'highlands'); await p.tcb(-70000, 4875000, 'qwerty'); await p.tcb(250000, 5125000, 'LAN CK'); await p.say('cash 200k');
+    const { page, errors, tap, fits, shot } = await openApp(browser, p); const sheet = page.locator('#sheet');
+    await page.getByRole('button', { name: 'To check (3)' }).click(); await fits(); await shot('check'); assert.equal(await page.locator('#tabs .count').textContent(), '3');
+    assert.ok(await page.evaluate(() => { const t = document.querySelector('#tabs'), c = t.querySelector('.count'); c.textContent = '38'; const right = t.lastElementChild.getBoundingClientRect().right, edge = t.getBoundingClientRect().right; c.textContent = '3'; return right <= edge; }), 'the tabs hold a count of two digits');
+    await page.getByRole('button', { name: /highlands/ }).click(); await tap('Save'); await page.getByText('Changes saved.').waitFor(); await page.getByRole('button', { name: 'To check (2)' }).waitFor(); await tap('All');
+    await page.getByRole('button', { name: /nha hang/ }).click(); await sheet.getByText('They’ll pay me back').click(); await tap('Save'); await page.getByText('Enter your own share').waitFor(); await sheet.getByLabel('Your own share').fill('200k'); await fits(); await sheet.getByText('Who was it for?').evaluate((e) => { e.closest('dialog').scrollTop += e.getBoundingClientRect().top - 220; }); await shot('share', '#sheet'); await tap('Save'); await page.getByText('Your share of 600.000đ').waitFor(); assert.equal(owes(p).split(', ')[0], '200000+400000'); await shot('shared');
+    await tap('Money in'); await page.getByRole('heading', { name: 'Owed to you' }).waitFor(); await fits(); await shot('owed'); assert.equal(await page.locator('main .big').textContent(), '5.325.000đ');
+    await page.getByRole('button', { name: /LAN CK/ }).click(); await shot('friend', '#sheet'); await tap('Yes, for this bill'); await page.getByText(/250\.000đ paid back for nha hang voi ban/).first().waitFor(); assert.equal(back(p), 'nha hang voi ban 150000');
+    await page.getByRole('button', { name: /LAN CK/ }).click(); await tap('This wasn’t from a friend'); await page.getByText('It counts as money in again.').waitFor(); assert.equal(back(p), 'nha hang voi ban 400000');
+    await page.locator('main .list button').filter({ hasText: 'nha hang' }).click(); await shot('debt', '#sheet'); await tap('It won’t be paid back'); await page.getByText('It now counts as your own spending.').waitFor(); assert.equal(back(p), '');
+    assert.deepEqual(errors.filter((e) => !e.includes('Enter your own share')), []);
+    sql(`update spendings set amount = 200000, owed = 400000 where user_id = '${p.id}' and note like 'nha hang%'`); const night = await openApp(browser, p, { dark: true }); await night.page.getByText('Your share of').waitFor(); await night.fits(); await night.shot('shared'); await night.tap('Money in'); await night.page.getByRole('heading', { name: 'Owed to you' }).waitFor(); await night.fits(); await night.shot('owed');
+  }),
+});
+
 group('The types and budgets in a browser', {
   'Details: type, who it was for and objective': (p) => inBrowser(async (browser) => {
     planned(p); await p.tcb(-480000, 700000, 'lau voi Lan');
     const { page, errors, tap, fits, shot } = await openApp(browser, p);
     await page.getByRole('button', { name: /lau voi Lan/ }).click(); await page.getByText('Someone else').click(); await page.getByText(/Counts in Giving, not in Food/).waitFor(); await fits(); await shot('details', '#sheet');
     await tap('Save'); await page.getByText('Changes saved.').waitFor(); await page.getByText('Giving, Eating out').waitFor(); assert.equal(sql(`select given from spendings where user_id = '${p.id}'`), 't');
-    await page.getByRole('button', { name: /lau voi Lan/ }).click(); await page.locator('#sheet').getByText('Business', { exact: true }).click(); assert.equal(await page.getByText('Someone else').count(), 0); assert.equal(await page.locator('.types [aria-pressed=true]').textContent(), 'Meals'); await tap('Save'); await page.getByText('Changes saved.').waitFor();
+    await page.getByRole('button', { name: /lau voi Lan/ }).click(); await page.locator('#sheet').getByText('Business', { exact: true }).click(); assert.equal(await page.getByText('Someone else').count(), 0); assert.equal(await page.locator('.types [aria-pressed=true]').textContent(), 'Meals'); await tap('Save'); await page.locator('#sheet').waitFor({ state: 'hidden' });
     assert.equal(sql(`select o.kind || ' ' || s.given || ' ' || l.name from spendings s join objectives o on o.id = s.objective_id join labels l on l.id = s.label_id where s.user_id = '${p.id}'`), 'business false Meals');
     await page.getByRole('textbox').first().fill('300k dinner for friends'); await tap('Add'); await page.getByText(/It counts in Giving/).waitFor();
     await page.getByRole('textbox').first().click(); await tap('Enter details'); await page.getByLabel('Amount').fill('50k'); await page.getByLabel('Note').fill('gội đầu'); assert.equal(await page.locator('.types [aria-pressed=true]').textContent(), 'Self-care'); await tap('Save'); await page.getByText('Saved 50.000đ.').waitFor();
@@ -347,9 +450,13 @@ group('The types and budgets in a browser', {
     });
     await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
     await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 }); await fits(); await shot('scan', '#sheet');
-    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.getByLabel('Objective').selectOption({ label: 'Business' }); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
+    assert.equal(await page.getByLabel('Total').inputValue(), '75.000'); await page.locator('#sheet').getByText('Someone else').click(); await page.locator('#sheet').getByText('Business', { exact: true }).click(); assert.equal(await page.locator('#sheet').getByText('Someone else').isVisible(), false); await tap('Confirm'); await page.getByText('Saved 75.000đ in Business.').waitFor();
     await tap('Report'); await page.getByText('Where it went').waitFor(); await fits(); await shot('report-month'); await tap('Week'); await tap('All'); await page.getByText('By objective').waitFor(); assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await fits(); await shot('report-together');
     await page.getByRole('button', { name: /^Personal ?0đ/ }).click(); assert.equal(await page.getByText('By objective').count(), 0);
+    assert.equal(sql(`select given from spendings where user_id = '${p.id}' and source = 'image'`), 'f');
+    // The same receipt, paid for friends.
+    await tap('Money out'); await tap('All'); await page.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') }); await page.getByRole('button', { name: 'Confirm' }).waitFor({ timeout: 25000 });
+    await page.locator('#sheet').getByText('Personal', { exact: true }).click(); await page.locator('#sheet').getByText('Someone else').click(); await tap('Confirm'); await page.getByText(/It counts in Giving/).waitFor(); await page.getByText('Giving, Eating out').first().waitFor();
     // The reader writes notes about its settings and the image as errors.
     assert.deepEqual(errors.filter((e) => !/^(Warning: Parameter not found|Estimating resolution|Detected \d+ diacritics|Image too small|Line cannot)/.test(e)), []);
   }),
@@ -416,7 +523,7 @@ group('The app in a browser', {
         assert.equal(await page.locator('main .big').textContent(), '275.000đ'); await page.getByText('2 of 4 with a bank record').waitFor();
         assert.equal(await page.locator('.tile.business').count(), 1);
         await tap('Business'); assert.equal(await rows.count(), 1); await shot('out-business');
-        await page.getByRole('button', { name: /^To check/ }).click(); assert.equal(await rows.count(), 1);
+        await page.getByRole('button', { name: /^To check/ }).click(); assert.equal(await rows.count(), colorScheme === 'light' ? 3 : 2);
         await tap('Not counted'); assert.equal(await rows.count(), 2);
         await tap('All'); await page.getByRole('button', { name: /GrabFood/ }).click(); await page.locator('#sheet').getByText('Techcombank and Grab').first().waitFor(); await tap('Close');
         if (colorScheme === 'light') { // typed in the app, then a bank payment marked as a transfer and back

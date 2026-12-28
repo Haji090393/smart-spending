@@ -14,7 +14,7 @@ import { reviewImages } from '../sheets/scan.js';
 import { quickRow, saveSpending, spendingSheet } from '../sheets/spending.js';
 import { labelTile } from '../ui/inputs.js';
 import { big, busy, form, h, icon, meter, picture, tile } from '../ui/ui.js';
-import { byDay, matchLine, monthBar, monthList, time } from './money-list.js';
+import { byDay, checkList, matchLine, monthBar, monthList, time } from './money-list.js';
 import { budgetCard } from './month-plan.js';
 
 async function quickAdd(text) {
@@ -147,7 +147,7 @@ function outRow(r) {
       s
         ? h('small', {}, h('em', { class: own.objective.kind }, own.name), ` ${type}`)
         : h('small', {}, [r.apps[0], time(r.at)].filter(Boolean).join(', ')),
-      r.status && h('small', {}, r.status),
+      (r.status || r.todo) && h('small', {}, r.status || r.todo),
     ),
     h(
       'span',
@@ -204,16 +204,17 @@ function outList() {
     scopeOf(budgetAt(state, state.budgets, state.month), filter);
   const objective = s && s.objective;
   const uncounted = (r) => !r.counted && !r.check && !r.aside;
-  const toCheck = rows.filter((r) => r.check);
-  const shown = rows.filter((r) =>
-    objective
-      ? r.spending && s.all([r.spending]).length
-      : filter === 'check'
-        ? r.check
-        : filter === 'not'
-          ? uncounted(r)
-          : !uncounted(r),
-  );
+  const open = checkList();
+  const shown =
+    filter === 'check'
+      ? open
+      : rows.filter((r) =>
+          objective
+            ? r.spending && s.all([r.spending]).length
+            : filter === 'not'
+              ? uncounted(r)
+              : !uncounted(r),
+        );
   const counted = rows.filter((r) => r.counted);
   const pick = (id, text, kind) =>
     h(
@@ -236,14 +237,14 @@ function outList() {
     const m = monthOf(s, state.rows);
     const goal = objective.weekly_goal;
     const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
-    const open = isNow && m.left !== null;
+    const planned = isNow && m.left !== null;
     hero = [
       h(
         'p',
         { class: 'lead' },
-        open ? (m.left < 0 ? `Over budget in ${name}` : `Left in ${name}`) : `Spent in ${name}`,
+        planned ? (m.left < 0 ? `Over budget in ${name}` : `Left in ${name}`) : `Spent in ${name}`,
       ),
-      big(formatMoney(open ? Math.abs(m.left) : m.spent)),
+      big(formatMoney(planned ? Math.abs(m.left) : m.spent)),
       m.planned !== null && [
         meter(
           m.spent,
@@ -280,7 +281,7 @@ function outList() {
     ];
   }
 
-  const EMPTY = { check: 'Everything matches.', not: 'Nothing here this month.' };
+  const EMPTY = { check: 'Nothing to check. Everything matches.', not: 'Nothing here this month.' };
   return [
     monthBar(),
     h('section', { class: 'hero' }, hero),
@@ -288,13 +289,17 @@ function outList() {
       'div',
       { class: 'chips wrap', role: 'group', 'aria-label': 'Filter' },
       pick(null, 'All'),
-      toCheck.length > 0 && pick('check', `To check (${toCheck.length})`),
+      open.length > 0 && pick('check', `To check (${open.length})`),
       state.objectives.length > 1 && state.objectives.map((o) => pick(o.id, KINDS[o.kind].name, o.kind)),
       rows.some(uncounted) && pick('not', 'Not counted'),
     ),
     filter === 'check' &&
-      toCheck.length > 0 &&
-      h('p', { class: 'hint' }, 'These don’t match between your phone’s notifications and your spending.'),
+      open.length > 0 &&
+      h(
+        'p',
+        { class: 'hint' },
+        'From the last 30 days. Open one, correct it if needed, and tap Save. Or send /check in Telegram.',
+      ),
     filter === 'not' &&
       h('p', { class: 'hint' }, 'Your own transfers, and payments you removed or said No to.'),
     shown.length === 0 &&

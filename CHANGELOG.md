@@ -11,7 +11,18 @@
 
 - Personal and Family have an Entertainment label in Joy. In Personal it replaces Fun, and keeps its spending and limit.
 - Family has a Transport label in Home, and no longer suggests School fees.
-- Needs migration `0010_entertainment_transport`. It removes School fees from Family only where nothing uses it. `0009` is left for work on another branch.
+- Needs migration `0010_entertainment_transport`. It removes School fees from Family only where nothing uses it.
+
+## Paybacks, To check and cash (27 December 2026)
+
+- A bill that friends pay back counts only as the own share. The rest is listed under "Owed to you" in Money in. Set it with "They’ll pay me back" on a spending or in Telegram.
+- Money that comes in can be matched to a bill, in part or from several friends. It is then neither spending nor money in. What is paid in cash, or never paid back, is closed in one tap.
+- To check is one number, on the Money out tab: spending without a label, labels guessed for a new shop, open questions, possible double counts, and bank money that moved without a record. It looks at the last 30 days. `/check` goes through them in Telegram.
+- At 22:00 Telegram says how many are left, and nothing when there are none. It can be turned off in Alerts.
+- On Sundays at 22:00 Telegram asks how much cash there is and lists what is owed. `cash 200k` can be sent at any time. A cash withdrawal is neither spending nor money in, and what went out unlogged since the last count can be saved in one tap.
+- Shopee, TikTok Shop, Grab, Be, Green SM, ChatGPT, Claude, Apple, Google, phone, internet, electricity and water payments are named from the bank's text. Water goes to Family when there is one.
+- An Apple or Google charge is named once and known the next month by its amount. Other payments that return after a month are asked about once. The bot says when a monthly price changes or a payment doesn't come.
+- Needs migration `0009_paybacks`, then the bot soon after, because the 22:00 schedule changes, then the website.
 
 ## Clean structure (27 December 2026)
 

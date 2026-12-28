@@ -15,12 +15,20 @@ import { matchLine, rowOf } from '../screens/money-list.js';
 import { boughtSupplies, crossedLimits } from '../shared/alerts.js';
 import { today } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
+import { paidOf } from '../shared/payments.js';
 import { limitsOf, scopes } from '../shared/plan.js';
 import { sum } from '../shared/report.js';
-import { KINDS } from '../shared/templates.js';
 import { pictureOf } from '../ui/icons.js';
-import { amountInput, confirmDelete, labelSelect, needAmount } from '../ui/inputs.js';
-import { busy, closeSheet, field, form, h, picture, segments, sheet, toast } from '../ui/ui.js';
+import {
+  amountInput,
+  confirmDelete,
+  labelSelect,
+  needAmount,
+  objectivePicker,
+  optionalAmount,
+  whoPicker,
+} from '../ui/inputs.js';
+import { busy, closeSheet, field, form, h, picture, sheet, toast } from '../ui/ui.js';
 import { movementSheet } from './movement.js';
 
 export async function saveSpending(rows, { undo = false } = {}) {
@@ -47,6 +55,8 @@ export async function saveSpending(rows, { undo = false } = {}) {
     `${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}${elsewhere ? ` in ${elsewhere.name}` : ''}.`,
     ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth)),
   ];
+  const owed = saved.reduce((all, r) => all + r.owed, 0);
+  if (owed) messages.push(`${formatMoney(owed)} is owed to you.`);
   if (saved.some((r) => scopeWith(r).isGiven(r))) messages.push('It counts in Giving.');
   if (bought.length) messages.push(`Marked as bought: ${bought.map((b) => b.supply.name).join(', ')}.`);
   toast(
@@ -93,6 +103,14 @@ function kindPicker(row, note) {
   let own = row ? scopeWith(row) : scope();
   let label_id = row?.label_id ?? null;
   let given = row?.given ?? false;
+  // Friends pay a part back, so only the own share counts.
+  let shared = Boolean(row?.owed);
+  const mine = amountInput(row?.owed ? row.amount : null, {
+    name: 'share',
+    'aria-label': 'Your own share',
+    placeholder: 'Such as 200k, or 0',
+  });
+  if (row?.owed && !row.amount) mine.input.value = '0';
   let all = false;
   const draw = () => {
     const uses = new Map();
@@ -148,22 +166,28 @@ function kindPicker(row, note) {
           ),
           select,
         ),
-        // Only where it changes something. A gift is in Giving already.
-        counts &&
-          segments(
-            'Who was it for?',
-            [
-              ['me', 'Me'],
-              ['other', 'Someone else'],
-            ],
-            given ? 'other' : 'me',
-            (v) => {
-              given = v === 'other';
-              draw();
-            },
+        // Giving is offered only where it changes something. A gift is in
+        // Giving already.
+        whoPicker(
+          shared ? 'shared' : counts && given ? 'other' : 'me',
+          (who) => {
+            given = who === 'other';
+            shared = who === 'shared';
+            draw();
+          },
+          { other: counts, shared: true },
+        ),
+        shared && field('Your own share', mine.input, mine.hint),
+        shared &&
+          h(
+            'p',
+            { class: 'tip' },
+            picture('people'),
+            h('span', {}, 'Only your share counts as spending. The rest shows as owed to you in Money in.'),
           ),
         counts &&
           given &&
+          !shared &&
           h(
             'p',
             { class: 'tip' },
@@ -176,19 +200,13 @@ function kindPicker(row, note) {
               `${walletOf(label_id) ? `, not in ${walletOf(label_id).name}` : ''}.${label_id ? ` It still shows as ${labelName(label_id).toLowerCase()}.` : ''}`,
             ),
           ),
-        state.objectives.length > 1 &&
-          segments(
-            'Objective',
-            state.objectives.map((o) => [o.id, KINDS[o.kind].name, o.kind]),
-            own.objective.id,
-            (id) => {
-              const to = scope(id);
-              label_id =
-                to.labels.find((l) => l.name === labelOf(label_id)?.name)?.id ?? suggest(note(), to) ?? null;
-              own = to;
-              draw();
-            },
-          ),
+        objectivePicker(own.objective.id, (id) => {
+          const to = scope(id);
+          label_id =
+            to.labels.find((l) => l.name === labelOf(label_id)?.name)?.id ?? suggest(note(), to) ?? null;
+          own = to;
+          draw();
+        }),
       ].filter(Boolean),
     );
   };
@@ -204,14 +222,22 @@ function kindPicker(row, note) {
     value: () => ({
       label_id,
       objective_id: own.objective.id,
-      given: given && own.isGiven({ label_id, objective_id: own.objective.id, given: true }),
+      given: given && !shared && own.isGiven({ label_id, objective_id: own.objective.id, given: true }),
     }),
+    // What friends pay back of this total.
+    owed: (total) => {
+      if (!shared) return 0;
+      const share = optionalAmount(mine.input.value);
+      if (share === null) throw new Error('Enter your own share, such as 200k, or 0.');
+      if (share >= total) throw new Error('Your share is the whole amount. Choose Me instead.');
+      return total - share;
+    },
   };
 }
 
 // preset is a label to start with, for money set aside.
 export function spendingSheet(row, preset) {
-  const { input, hint } = amountInput(row?.amount, { required: true });
+  const { input, hint } = amountInput(row && paidOf(row), { required: true });
   const aside = preset && labelSelect(preset);
   const text = () => {
     const f = input.form;
@@ -231,15 +257,21 @@ export function spendingSheet(row, preset) {
     form(
       {},
       async (f) => {
+        const total = needAmount(f.amount.value);
+        const owed = kind ? kind.owed(total) : 0;
+        const paid = state.debts.find((d) => d.id === row?.id)?.paid ?? 0;
+        if (owed < paid) throw new Error(`Friends already paid back ${formatMoney(paid)}.`);
         const values = {
-          amount: needAmount(f.amount.value),
+          amount: total - owed,
+          owed,
           ...(kind ? kind.value() : { label_id: aside.value || null }),
           spent_on: f.day.value,
           shop: f.shop.value.trim(),
           note: f.note.value.trim(),
         };
         if (row) {
-          await db.update('spendings', row.id, values);
+          // The person looked at it, so it needs no check any more.
+          await db.update('spendings', row.id, { ...values, guessed: false, checked: true });
           if (values.label_id) state.choices = [values, ...state.choices];
           await refresh();
           toast('Changes saved.');
@@ -250,7 +282,7 @@ export function spendingSheet(row, preset) {
           if (f.favourite.checked) {
             state.favourites.push(
               ...(await db.insert('favourites', [
-                { name: name.slice(0, 40), amount: values.amount, label_id: values.label_id },
+                { name: name.slice(0, 40), amount: total, label_id: values.label_id },
               ])),
             );
             app.render();

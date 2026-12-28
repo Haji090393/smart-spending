@@ -88,7 +88,7 @@ export function sheet(title, ...children) {
       h('h2', {}, title),
       h('button', { type: 'button', class: 'link', onclick: () => dialog.close() }, 'Close'),
     ),
-    ...children,
+    ...children.flat(3).filter((c) => c !== null && c !== undefined && c !== false),
   );
   dialog.dataset.waiting = '';
   if (!dialog.open) dialog.showModal();

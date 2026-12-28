@@ -3,6 +3,7 @@ import * as db from './data/db.js';
 import { app, loadLists, loadSpending, refresh, reset, state } from './data/state.js';
 import { budgetView } from './screens/budget.js';
 import { moneyInView } from './screens/money-in.js';
+import { checkList } from './screens/money-list.js';
 import { moneyOutView } from './screens/money-out.js';
 import { openPlan } from './screens/month-plan.js';
 import { beginSetup } from './screens/setup-draft.js';
@@ -76,12 +77,14 @@ function render() {
   tabs.hidden = setup;
   document.body.classList.toggle('welcoming', state.setup?.step === 'welcome');
   document.body.classList.toggle('setting', setup);
+  const toDo = setup ? 0 : checkList().length;
   tabs.replaceChildren(
     ...Object.entries(VIEWS).map(([id, [name]]) =>
       h(
         'button',
         { type: 'button', 'aria-current': id === state.tab ? 'page' : null, onclick: () => go(id) },
         name,
+        id === 'out' && toDo > 0 && h('i', { class: 'count number', 'aria-hidden': 'true' }, toDo),
       ),
     ),
   );

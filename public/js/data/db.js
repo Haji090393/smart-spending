@@ -54,13 +54,35 @@ export const balances = () => ask(client.from('balances').select('*'));
 // Marks a bank movement as money moved between the person's own accounts.
 export const markTransfer = (id, on) => ask(client.rpc('mark_transfer', { p_id: id, p_on: on }));
 
-// The latest choices, used to suggest a label.
+// Bills that friends pay back a part of. A payment is money that came in, and
+// without one the friend paid in cash.
+export const debts = () =>
+  ask(client.from('debts').select('*').gt('remaining', 0).order('spent_on', { ascending: false }));
+export const payBack = (spending, payment = null) =>
+  ask(client.rpc('pay_back', { p_spending: spending, p_payment: payment }));
+export const paybacksOf = (payment) => ask(client.from('paybacks').select('id').eq('payment_id', payment));
+export const undoPayBack = (id) => ask(client.rpc('undo_pay_back', { p_id: id }));
+export const setOwed = (id, owed) => ask(client.rpc('set_owed', { p_id: id, p_owed: owed }));
+
+// The newest count of the person's cash.
+export const lastCash = () =>
+  ask(
+    client
+      .from('cash_counts')
+      .select('amount,created_at')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  );
+
+// The latest choices, used to suggest a label. A guess is not a choice.
 export const recentChoices = () =>
   ask(
     client
       .from('spendings')
       .select('shop,note,label_id')
       .not('label_id', 'is', null)
+      .eq('guessed', false)
       .order('created_at', { ascending: false })
       .limit(300),
   );

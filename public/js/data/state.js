@@ -32,6 +32,9 @@ export const reset = (user = null) =>
     filter: null,
     movements: [],
     balances: [],
+    recent: { rows: [], movements: [] },
+    debts: [],
+    cash: null,
     week: weekStart(today()),
     weekRows: [],
     pickedDay: null,
@@ -102,7 +105,22 @@ export async function loadSpending() {
   const now = monthStart(today());
   const week = weekStart(today());
   const month = (from) => db.spendingsBetween(from, addDays(addMonths(from, 1), -1));
-  const [rows, thisMonth, weekRows, thisWeek, totals, movements, balances, review] = await Promise.all([
+  // What still needs the person is looked for in the last 30 days, as in Telegram.
+  const from = addDays(today(), -29);
+  const [
+    rows,
+    thisMonth,
+    weekRows,
+    thisWeek,
+    totals,
+    movements,
+    balances,
+    review,
+    recentRows,
+    recentMovements,
+    debts,
+    cash,
+  ] = await Promise.all([
     month(state.month),
     state.month === now ? null : month(now),
     db.spendingsBetween(addDays(state.week, -7), addDays(state.week, 6)),
@@ -112,12 +130,19 @@ export async function loadSpending() {
     db.balances(),
     // The monthly report compares with the 3 months before.
     db.spendingsBetween(addMonths(state.reviewMonth, -3), addDays(addMonths(state.reviewMonth, 1), -1)),
+    db.spendingsBetween(from, today()),
+    db.movementsBetween(from, today()),
+    db.debts(),
+    db.lastCash(),
   ]);
   Object.assign(state, {
     rows,
     movements,
     balances,
     review,
+    recent: { rows: recentRows, movements: recentMovements },
+    debts,
+    cash,
     thisMonth: thisMonth ?? rows,
     weekRows,
     totals,

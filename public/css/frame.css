@@ -22,6 +22,7 @@
   background: var(--page);
 }
 #tabs button {
+  position: relative;
   background: none;
   min-height: 46px;
   padding: 0 9px;
@@ -41,11 +42,26 @@
   color: var(--ink);
   font-weight: 700;
 }
+/* How many still need the person. */
+#tabs .count {
+  position: absolute;
+  top: -5px;
+  right: -1px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--page);
+  font-style: normal;
+  font-size: 0.7rem;
+  line-height: 18px;
+}
 
 dialog {
   width: 100%;
   max-width: 560px;
   max-height: 92dvh;
+  scroll-padding-top: 130px;
   margin: auto auto 0;
   border: 0;
   border-radius: 28px 28px 0 0;
@@ -75,6 +91,9 @@ dialog h2 {
     margin: auto;
     border-radius: 28px;
   }
+}
+dialog .wide {
+  margin-top: 12px;
 }
 .block {
   padding-bottom: 20px;

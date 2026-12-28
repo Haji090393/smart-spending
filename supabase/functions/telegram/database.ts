@@ -3,7 +3,8 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { addDays, monthStart } from '../../../public/js/shared/dates.js';
-import { budgetAt } from '../../../public/js/shared/plan.js';
+import { moneyList } from '../../../public/js/shared/payments.js';
+import { budgetAt, scopes } from '../../../public/js/shared/plan.js';
 import { env } from './telegram.ts';
 
 export const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
@@ -62,11 +63,12 @@ export async function everything(user: string, today: string) {
   return { rows, month, data: plan, settings: settings ?? {}, supplies };
 }
 
-// The latest choices, used to suggest a label.
+// The latest choices, used to suggest a label. A guess is not a choice.
 export const choices = (user: string) =>
   ask(
     mine('spendings', user, 'shop,note,label_id')
       .not('label_id', 'is', null)
+      .eq('guessed', false)
       .order('created_at', { ascending: false })
       .limit(300),
   );
@@ -90,6 +92,36 @@ export async function notified(user: string, id: string) {
   );
   return rows[0] && { ...rows[0], typed };
 }
+
+// Money in and out since a day, matched with the spending.
+export async function moneySince(user: string, from: string) {
+  const [movements, rows, data] = await Promise.all([
+    ask(
+      mine('movements', user)
+        .gte('created_at', `${from}T00:00:00+07:00`)
+        .order('placed_at', { ascending: false })
+        .limit(1000),
+    ),
+    spendings(user, from),
+    planOf(user),
+  ]);
+  const aside = new Set(
+    scopes(data)
+      .flatMap((s) => s.setAside(rows))
+      .map((r) => r.id),
+  );
+  const list = moneyList(
+    movements,
+    rows,
+    (at: string) => vietnamDay(new Date(at)),
+    (s: { id: string }) => aside.has(s.id),
+  );
+  return { list, data, rows };
+}
+
+// Bills that friends still have to pay back, the newest first.
+export const debts = (user: string) =>
+  ask(mine('debts', user).gt('remaining', 0).order('spent_on', { ascending: false }).limit(50));
 
 export const owner = async (chat: number): Promise<string | undefined> =>
   (await ask(db.from('telegram_accounts').select('user_id').eq('chat_id', chat).maybeSingle()))?.user_id;
