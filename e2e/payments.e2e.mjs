@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { balancesOf, moneyList } from '../public/js/shared/payments.js';
+import { appScenarios } from './app.scenarios.mjs';
 
 const LAB = process.argv[2];
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -504,7 +505,7 @@ group('The types and budgets in a browser', {
 group('The app in a browser', {
   'Opens from the phone without a connection, and asks for each day once': (p) => inBrowser(async (browser) => {
     planned(p); await p.say('45k lunch');
-    const { page, close } = await openApp(browser, p, { path: '' }); const asked = [];
+    const { page, close } = await openApp(browser, p); await page.getByText('Left to spend in').waitFor(); await page.goto('about:blank'); const asked = [];
     page.on('request', (r) => r.url().includes('/rest/v1/') && r.method() === 'GET' && asked.push(new URL(r.url()).pathname.split('/').pop()));
     await page.goto('http://127.0.0.1:4173/'); await page.getByText('Left to spend in').waitFor();
     assert.equal(asked.filter((t) => t === 'spendings').length, 2, 'the days, and the latest choices'); assert.equal(asked.filter((t) => t === 'movements').length, 1);
@@ -555,17 +556,22 @@ group('The app in a browser', {
   },
 });
 
+appScenarios({ group, sql, planned, openApp, inBrowser, botClock, texts, sha, sign, APP: BOT });
+
 // ---------- Run ----------
 let failed = 0;
 try {
   for (let i = 0; i < 80; i += 1) { try { await fetch(BOT); await fetch('http://127.0.0.1:3001/'); break; } catch { await wait(500); } }
-  let title = '';
+  let title = ''; let known = 0; let ran = 0;
+  // A known problem is expected to fail. Rename its scenario once it is solved.
+  const KNOWN = 'Known problem: ';
   const only = process.argv[3];
-  for (const s of scenarios.filter((x) => !only || x.name.includes(only) || x.title.includes(only))) {
+  for (const s of scenarios.filter((x) => !only || new RegExp(only).test(`${x.title}: ${x.name}`))) {
     if (s.title !== title) console.log(`\n${title = s.title}`);
-    try { await s.test(person()); console.log(`  ok    ${s.name}`); } catch (error) { failed += 1; telegramFails = 0; databaseFails = false; console.log(`  FAIL  ${s.name}\n        ${String(error.message).split('\n').filter(Boolean).slice(0, 8).join('\n        ')}`); }
+    ran += 1; const isKnown = s.name.startsWith(KNOWN);
+    try { await s.test(person()); console.log(isKnown ? `  SOLVED ${s.name}` : `  ok    ${s.name}`); } catch (error) { telegramFails = 0; databaseFails = false; if (isKnown) { known += 1; console.log(`  known ${s.name.slice(KNOWN.length)}`); continue; } failed += 1; console.log(`  FAIL  ${s.name}\n        ${String(error.message).split('\n').filter(Boolean).slice(0, 8).join('\n        ')}`); }
   }
-  console.log(`\n${scenarios.length} scenarios, ${failed} failed`);
+  console.log(`\n${ran} scenarios, ${failed} failed, ${known} known problems`);
 } finally {
   children.forEach((c) => c.kill()); server.close(); server.closeAllConnections();
 }

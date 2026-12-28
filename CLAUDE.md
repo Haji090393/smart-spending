@@ -73,7 +73,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `paybacks.ts` what friends owe, `monthly.ts` payments that return, `review.ts` To check and cash, `schedule.ts` the evening messages |
 | `scripts/` | `build.mjs` copies the libraries and writes `public/sw.js` from `sw.js`, with a version that changes with any file. `serve.mjs` is the local server |
 | `supabase/migrations/` | The database, in order. Never change one that was applied |
-| `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios through the bot, the database and the app |
+| `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios. `payments.e2e.mjs` runs them all and holds those of the bot and payments. `app.scenarios.mjs` holds signing in, changing everything, and every report figure, worked out by hand. A third argument runs only the matching ones |
 
 In `public/js/shared`:
 
