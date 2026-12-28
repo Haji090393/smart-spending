@@ -71,13 +71,18 @@ export function saysGiven(text) {
 export const givenFor = (note, scope, label_id) =>
   saysGiven(note) && scope.isGiven({ given: true, label_id, objective_id: scope.objective.id });
 
+// Bills of the whole home start in Family, for a person who has it.
+const HOME = /\b(tien nuoc|cap nuoc|water bill)\b/;
+
 // Where a spending belongs: the objective it names, else what was chosen
 // before for the same words, else the main objective, else any that fits.
+// guessed: the label came from a keyword, not from the person.
 export function placeFor(note, data, history = []) {
   const named = takeObjective(note, data.objectives);
   if (named) {
     const scope = scopeOf(data, named.id);
-    return { scope, label_id: suggestLabel(note, scope.labels, history) };
+    const label_id = suggestLabel(note, scope.labels, history);
+    return { scope, label_id, guessed: Boolean(label_id) && !learnedLabel(note, scope.labels, history) };
   }
   const main = scopeOf(data);
   const all = [
@@ -92,10 +97,12 @@ export function placeFor(note, data, history = []) {
     all.flatMap((s) => s.labels),
     history,
   );
-  if (known) return { scope: all.find((s) => s.labels.some((l) => l.id === known)), label_id: known };
-  for (const scope of all) {
+  if (known)
+    return { scope: all.find((s) => s.labels.some((l) => l.id === known)), label_id: known, guessed: false };
+  const family = HOME.test(flat(note)) && all.find((s) => s.objective.kind === 'family');
+  for (const scope of family ? [family, ...all] : all) {
     const label_id = suggestLabel(note, scope.labels);
-    if (label_id) return { scope, label_id };
+    if (label_id) return { scope, label_id, guessed: true };
   }
-  return { scope: main, label_id: null };
+  return { scope: main, label_id: null, guessed: false };
 }

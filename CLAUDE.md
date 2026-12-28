@@ -18,6 +18,9 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - **Wallet:** a part of an objective's month. `spend` wallets have a limit. `save` wallets hold money set aside. A wallet is a plan, not a bank account.
 - **Label:** what a spending is for. It belongs to one wallet, or to none.
 - **Given:** a spending paid for someone else (`spendings.given`). It keeps its label and counts in the wallet marked `giving`, which only Personal has.
+- **Own share and owed:** `spendings.amount` is what the person spent themselves and `spendings.owed` what friends pay back. Together they are what was paid (`paidOf()`). `paybacks` holds what came back.
+- **To check:** what `toCheck()` in `payments.js` finds in the last 30 days. `spendings.guessed` is a label the bot chose for a shop it didn't know, and `checked` means the person looked at it.
+- **Monthly payment:** a row in `monthly_payments`, found again by its name in the bank's text and its amount.
 - **Month budget:** the amounts of one objective for one month, in `month_budgets`. A month without a row goes on with the newest row before it.
 - **Fixed cost:** a label such as rent. It counts in the month and stays out of the weekly goal.
 - **Speed:** everyday spending a day in a month, without fixed costs and large purchases (a tenth of the plan or more).
@@ -31,6 +34,10 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - Money coming in is listed but never counts as spending or changes a budget.
 - Money moved between the person's own bank accounts (`payments.state` `transfer`) is neither spending nor money in. `mark_transfer` sets it and takes it back.
 - `place_payments` keeps the bank's own order in `placed_at`, because notifications can arrive out of order. A `gap` is money that moved unseen just before that row.
+- Money that a friend pays back is neither spending nor money in. Only what goes beyond the amount owed is money in. The app and the bot never link it without asking.
+- Compare a spending with a bank movement by `paidOf()`, never by `amount` alone.
+- A cash withdrawal is neither spending nor money in (`payments.cash`).
+- One message at 22:00 Vietnam time (`telegram-night`): what is left to check, on Sundays the cash and what is owed, then the next month's budget. It stays silent when there is nothing.
 - Money set aside never counts as spending, in any total, goal, limit or report.
 - Left to spend = monthly amount − `save` wallets − spending. Weekly goal suggestion = what is left after `save` wallets and fixed costs, × 12 / 52.
 - A given spending counts once: in the Giving wallet, and not in its own label's wallet or limits. Where no wallet is marked `giving`, `given` changes nothing.
@@ -46,6 +53,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - The text of a phone notification is shown to its owner in Telegram and then dropped. It is never stored in the database or written to the logs. Only the amount, description, balance and last 4 digits of the account are kept, in `payments`. Login codes are never shown.
 - Every table has row level security. The bot uses the service key, so every query there must name the person.
 - The Content-Security-Policy in `vercel.json` blocks inline styles, inline scripts and other hosts. Set styles with classes or `el.style`.
+- `sw.js` keeps the app's files on the phone, so a phone can use the version before for one more visit. Migrations must stay safe for it. It keeps no spending, and is left out on `localhost`; use `127.0.0.1` to try it.
 - Text goes on the page through `h()` in `ui/ui.js`, never as HTML.
 
 ## Where things are
@@ -62,7 +70,8 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 | `public/js/images/` | `ocr.js` finds, turns and flattens the paper in a photo and reads it in four ways. `receipt.js` turns that text into details, which the readings vote on |
 | `public/js/theme.js` | The light or dark choice. A plain script in the head, so that it runs before the page is drawn |
 | `public/css/` | `base`, `components`, `forms`, `frame`, `report`, `setup`. Loaded in that order, and later files win |
-| `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `schedule.ts` the evening messages |
+| `supabase/functions/telegram/` | The bot. `index.ts` has the routes, `messages.ts` what a person writes, `buttons.ts` what the buttons do, `payments.ts` the phone's notifications, `paybacks.ts` what friends owe, `monthly.ts` payments that return, `review.ts` To check and cash, `schedule.ts` the evening messages |
+| `scripts/` | `build.mjs` copies the libraries and writes `public/sw.js` from `sw.js`, with a version that changes with any file. `serve.mjs` is the local server |
 | `supabase/migrations/` | The database, in order. Never change one that was applied |
 | `test/`, `e2e/` | The rules, one file for each topic, and whole scenarios through the bot, the database and the app |
 
@@ -76,6 +85,7 @@ In `public/js/shared`:
 | `insight.js` | The monthly report: speed, left over, and what changed. Only the app uses it |
 | `report.js`, `alerts.js` | Weekly report, limits, evening message |
 | `payments.js` | Reading payment notifications, and the list of money in and out |
+| `recurring.js`, `cash.js` | Payments that return each month, and cash counts |
 | `money.js`, `dates.js` | Reading amounts, and dates |
 
 A file imports only from its own folder or one further down this list: `app.js`, `screens` and `sheets`, `ui`, `data`, `shared`. A screen that has to call back up uses `app.render()` and `app.go()` from `state.js`.

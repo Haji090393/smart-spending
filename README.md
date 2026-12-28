@@ -11,6 +11,9 @@ A phone-friendly web app for logging daily spending in Vietnamese đồng with a
 - **Report:** a month shows your bank balance, how fast you spend, what will be left over, and what changed in each category against your usual month, by objective. A week shows the goal, with tips from fixed rules, and each wallet against its plan.
 - **Supplies:** household items and when to restock them.
 - **Money in:** the balance of each bank account, and what came in, from phone notifications.
+- **Friends who pay back:** only your own share counts as spending, and the rest is listed as owed to you.
+- **To check:** one number for everything that still needs you, with a reminder at 22:00. Telegram goes through them with `/check`.
+- **Cash:** Telegram asks once a week how much you have. Send `cash 200k` at any other time.
 - **Telegram:** log spending by message, name `business` or `family` anywhere in it to log there, and get an evening message with reminders, limits, supplies and the Sunday report.
 
 Money in a "set aside" wallet, such as savings, never counts as spending. Fixed costs, such as rent, stay out of the weekly goal. These rules and the suggested wallets are in `public/js/shared`.

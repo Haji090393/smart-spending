@@ -83,6 +83,12 @@
   align-items: center;
   gap: 12px;
 }
+.confirm {
+  min-height: 44px;
+  margin: 0 0 10px 56px;
+  padding: 8px 16px;
+  font-size: 0.925rem;
+}
 .tile {
   flex: none;
   width: 44px;
@@ -239,6 +245,9 @@ em.business {
   flex-basis: 0;
   border-radius: 6px;
 }
+.shared .rest {
+  background: var(--track);
+}
 .shared .personal {
   background: var(--personal-bar);
 }
@@ -290,6 +299,11 @@ em.business {
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.hero + .chips {
+  position: relative;
+  margin-inline: -20px;
+  padding: 3px 20px;
 }
 .chips.wrap {
   flex-wrap: wrap;

@@ -3,7 +3,7 @@ import { app, choose, labelName, scope, scopeWith, state, suggest } from '../dat
 import { formatDay, monthStart, today } from '../shared/dates.js';
 import { formatMoney, parseQuick } from '../shared/money.js';
 import { givenFor, placeFor, takeObjective } from '../shared/placing.js';
-import { budgetAt, monthOf, scopeOf } from '../shared/plan.js';
+import { budgetAt, monthOf, scopeOf, scopes } from '../shared/plan.js';
 import { sum, supplyStatus } from '../shared/report.js';
 import { KINDS } from '../shared/templates.js';
 import { accountSheet } from '../sheets/account.js';
@@ -11,10 +11,10 @@ import { alertsSheet } from '../sheets/alerts.js';
 import { favouritesSheet } from '../sheets/favourites.js';
 import { movementSheet } from '../sheets/movement.js';
 import { reviewImages } from '../sheets/scan.js';
-import { quickRow, saveSpending, spendingSheet } from '../sheets/spending.js';
+import { confirmLabel, quickRow, saveSpending, spendingSheet } from '../sheets/spending.js';
 import { labelTile } from '../ui/inputs.js';
 import { big, busy, form, h, icon, meter, picture, tile } from '../ui/ui.js';
-import { byDay, matchLine, monthBar, monthList, time } from './money-list.js';
+import { byDay, checkList, matchLine, monthBar, monthList, time } from './money-list.js';
 import { budgetCard } from './month-plan.js';
 
 async function quickAdd(text) {
@@ -147,13 +147,13 @@ function outRow(r) {
       s
         ? h('small', {}, h('em', { class: own.objective.kind }, own.name), ` ${type}`)
         : h('small', {}, [r.apps[0], time(r.at)].filter(Boolean).join(', ')),
-      r.status && h('small', {}, r.status),
+      (r.status || r.todo) && h('small', {}, r.status || r.todo),
     ),
     h(
       'span',
       { class: 'right' },
       h('b', { class: `number figure ${r.check ? 'over' : ''}` }, formatMoney(r.amount)),
-      s && matchLine(r),
+      s && r.apps.length > 0 && matchLine(r),
     ),
   ];
   const open = s ? () => spendingSheet(s) : r.movement ? () => movementSheet(r) : null;
@@ -163,7 +163,58 @@ function outRow(r) {
     open
       ? h('button', { type: 'button', class: 'ruled led', onclick: open }, inside)
       : h('div', { class: 'ruled led' }, inside),
+    state.filter === 'check' &&
+      s?.label_id &&
+      s.guessed &&
+      !r.check &&
+      h(
+        'button',
+        { type: 'button', class: 'confirm', onclick: (e) => busy(e.currentTarget, () => confirmLabel(s)) },
+        `Yes, ${labelName(s.label_id)}`,
+      ),
   );
+}
+
+// What is left of the month in all objectives that have a monthly amount. The
+// bar has a part for each objective, and the rest is what is left.
+function leftHero(name) {
+  const parts = scopes(state).map((s) => ({ s, m: monthOf(s, state.rows) }));
+  const planned = parts.filter((p) => p.m.planned !== null);
+  if (!planned.length) return null;
+  const total = planned.reduce((all, p) => all + p.m.planned, 0);
+  const spent = planned.reduce((all, p) => all + p.m.spent, 0);
+  const left = total - spent;
+  const text = `Spent ${formatMoney(spent)} of ${formatMoney(total)}`;
+  const part = (look, amount) => {
+    const bar = h('i', { class: look });
+    bar.style.flexGrow = amount;
+    return bar;
+  };
+  const others = parts.filter((p) => p.m.planned === null && p.m.spent > 0);
+  return [
+    h('p', { class: 'lead' }, left < 0 ? `Over budget in ${name}` : `Left to spend in ${name}`),
+    big(formatMoney(Math.abs(left))),
+    h(
+      'div',
+      { class: 'shared', role: 'img', 'aria-label': text },
+      planned.filter((p) => p.m.spent > 0).map((p) => part(p.s.objective.kind, p.m.spent)),
+      left > 0 && part('rest', left),
+    ),
+    h('p', { class: 'soft' }, text),
+    others.map((p) =>
+      h('p', { class: 'soft' }, `${p.s.name} has no monthly amount. Spent ${formatMoney(p.m.spent)}`),
+    ),
+  ];
+}
+
+// Filters on one line that moves sideways, with the chosen one in view.
+function oneLine(...filters) {
+  const line = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter' }, ...filters);
+  requestAnimationFrame(() => {
+    const chosen = line.querySelector('[aria-pressed=true]');
+    if (chosen) line.scrollLeft = chosen.offsetLeft - (line.clientWidth - chosen.offsetWidth) / 2;
+  });
+  return line;
 }
 
 // How much of the month's spending each objective had.
@@ -204,16 +255,17 @@ function outList() {
     scopeOf(budgetAt(state, state.budgets, state.month), filter);
   const objective = s && s.objective;
   const uncounted = (r) => !r.counted && !r.check && !r.aside;
-  const toCheck = rows.filter((r) => r.check);
-  const shown = rows.filter((r) =>
-    objective
-      ? r.spending && s.all([r.spending]).length
-      : filter === 'check'
-        ? r.check
-        : filter === 'not'
-          ? uncounted(r)
-          : !uncounted(r),
-  );
+  const open = checkList();
+  const shown =
+    filter === 'check'
+      ? open
+      : rows.filter((r) =>
+          objective
+            ? r.spending && s.all([r.spending]).length
+            : filter === 'not'
+              ? uncounted(r)
+              : !uncounted(r),
+        );
   const counted = rows.filter((r) => r.counted);
   const pick = (id, text, kind) =>
     h(
@@ -236,14 +288,14 @@ function outList() {
     const m = monthOf(s, state.rows);
     const goal = objective.weekly_goal;
     const week = sum(s.spent(state.thisWeek).filter((r) => !s.fixed.has(r.label_id)));
-    const open = isNow && m.left !== null;
+    const planned = isNow && m.left !== null;
     hero = [
       h(
         'p',
         { class: 'lead' },
-        open ? (m.left < 0 ? `Over budget in ${name}` : `Left in ${name}`) : `Spent in ${name}`,
+        planned ? (m.left < 0 ? `Over budget in ${name}` : `Left in ${name}`) : `Spent in ${name}`,
       ),
-      big(formatMoney(open ? Math.abs(m.left) : m.spent)),
+      big(formatMoney(planned ? Math.abs(m.left) : m.spent)),
       m.planned !== null && [
         meter(
           m.spent,
@@ -272,7 +324,7 @@ function outList() {
     ];
   } else {
     const matched = counted.filter((r) => r.apps.length).length;
-    hero = [
+    hero = (isNow && leftHero(name)) || [
       h('p', { class: 'lead' }, `Spent in ${name}`),
       big(formatMoney(sum(counted))),
       shares(counted),
@@ -280,21 +332,23 @@ function outList() {
     ];
   }
 
-  const EMPTY = { check: 'Everything matches.', not: 'Nothing here this month.' };
+  const EMPTY = { check: 'Nothing to check. Everything matches.', not: 'Nothing here this month.' };
   return [
     monthBar(),
     h('section', { class: 'hero' }, hero),
-    h(
-      'div',
-      { class: 'chips wrap', role: 'group', 'aria-label': 'Filter' },
+    oneLine(
       pick(null, 'All'),
-      toCheck.length > 0 && pick('check', `To check (${toCheck.length})`),
+      open.length > 0 && pick('check', `To check (${open.length})`),
       state.objectives.length > 1 && state.objectives.map((o) => pick(o.id, KINDS[o.kind].name, o.kind)),
       rows.some(uncounted) && pick('not', 'Not counted'),
     ),
     filter === 'check' &&
-      toCheck.length > 0 &&
-      h('p', { class: 'hint' }, 'These don’t match between your phone’s notifications and your spending.'),
+      open.length > 0 &&
+      h(
+        'p',
+        { class: 'hint' },
+        'From the last 30 days. Tap Yes if the label is right, or open one to correct it.',
+      ),
     filter === 'not' &&
       h('p', { class: 'hint' }, 'Your own transfers, and payments you removed or said No to.'),
     shown.length === 0 &&

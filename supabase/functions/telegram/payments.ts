@@ -1,9 +1,12 @@
 // Payments from the phone's notifications.
 // deno-lint-ignore-file no-explicit-any
 import { formatMoney } from '../../../public/js/shared/money.js';
+import { monthlyFor } from '../../../public/js/shared/recurring.js';
 import { appOf, readPayment, showNotification } from '../../../public/js/shared/payments.js';
 import { placeFor } from '../../../public/js/shared/placing.js';
 import { ask, choices, db, everything, mine, vietnamDay } from './database.ts';
+import { askMonthly, paidAgain } from './monthly.ts';
+import { friendButtons } from './paybacks.ts';
 import { confirm, redraw } from './saved.ts';
 import { env, say, sayAgain, sha256, telegram } from './telegram.ts';
 
@@ -25,7 +28,7 @@ export async function connectPhone(chat: number, user: string) {
     chat,
     `Log payments from your iPhone's notifications. You need iOS 27 or later.
 
-1. In Shortcuts, tap +, then Edit > Automation > Notification. Choose your bank, Grab and Be apps. Add no filter.
+1. In Shortcuts, tap +, then Edit > Automation > Notification. Choose your banks and the apps you pay in, such as Grab, Be, Green SM, Shopee and TikTok. Add no filter.
 2. Add the action Get Contents of URL and paste the address (first button below).
 3. Open that action's options. Set Method to POST and Request Body to JSON.
 4. Add a Text field named key, and paste your key as its value (second button).
@@ -37,7 +40,7 @@ export async function connectPhone(chat: number, user: string) {
 
 I'll write here when the first notification arrives.
 
-Every notification from the apps you choose is sent to Smart Spending. I show each one here, without login codes and full account numbers. Smart Spending keeps the amount, a short description, the last 4 digits of the account and the balance, to notice when one is missing. Money coming in and offers are not saved as spending.
+Every notification from the apps you choose is sent to Smart Spending. I show each one here, without login codes and full account numbers. It keeps the amount, a short description, the last 4 digits of the account and the balance, to notice when one is missing. Money coming in and offers are not saved as spending.
 
 Keep the key private. Send /auto again for a new key, or /auto_off to stop.`,
     [
@@ -152,8 +155,12 @@ async function savePayment(
     return undefined;
   }
   const today = vietnamDay(new Date());
-  const [all, history] = await Promise.all([everything(user, today), choices(user)]);
-  const { scope, label_id } = placeFor(read.note, all.data, history);
+  const [all, history, monthly] = await Promise.all([
+    everything(user, today),
+    choices(user),
+    ask(mine('monthly_payments', user)),
+  ]);
+  const { scope, label_id, guessed } = placeFor(read.note, all.data, history);
   const row = {
     amount: read.amount,
     note: read.note,
@@ -161,7 +168,18 @@ async function savePayment(
     label_id,
     objective_id: scope.objective.id,
     spent_on: today,
+    guessed,
   };
+  // A payment that comes every month has the name and label it was given.
+  const known =
+    read.kind === 'out' && !read.cash && !read.topUp
+      ? monthlyFor(monthly, { note: read.note, amount: read.amount, day: today })
+      : null;
+  if (known) {
+    row.note = known.name;
+    if (all.data.labels.some((l: { id: string }) => l.id === known.label_id))
+      Object.assign(row, { label_id: known.label_id, objective_id: known.objective_id, guessed: false });
+  }
   const saved = await ask(
     db.rpc('log_payment', {
       p_user: user,
@@ -173,8 +191,8 @@ async function savePayment(
       p_better: !read.app.bank,
       p_top_up: read.topUp,
       p_note: row.note,
-      p_label: label_id,
-      p_objective: scope.objective.id,
+      p_label: row.label_id,
+      p_objective: row.objective_id,
       p_day: today,
       p_balance: read.balance ?? null,
       p_account: read.account ?? null,
@@ -182,7 +200,17 @@ async function savePayment(
       p_mentions: read.mentions ?? [],
     }),
   );
-  await announce({ user, chat, tell, read, row, all, saved, original });
+  if (read.cash && ['saved', 'asked'].includes(saved.result)) {
+    await ask(db.rpc('mark_cash', { p_id: saved.id, p_user: user }));
+    saved.result = 'cash';
+  }
+  if (saved.result === 'saved' && row.guessed)
+    await ask(db.from('spendings').update({ guessed: true }).eq('id', saved.id).eq('user_id', user));
+  const price = known && saved.result === 'saved' ? await paidAgain(user, known, read.amount, today) : '';
+  const extra = price ? `⚠️ ${price}\n\n${original}` : original;
+  await announce({ user, chat, tell, read, row, all, saved, original: extra });
+  if (saved.result === 'saved' && chat && !known)
+    await askMonthly(chat, user, { ...row, id: saved.id, match: read.note }, monthly);
   return saved.gap_id ?? undefined;
 }
 
@@ -226,15 +254,20 @@ async function announce({ user, chat, tell, read, row, all, saved, original }: a
         text: `↔️ ${amount} · Your own transfer, not counted.`,
       });
   }
+  if (saved.result === 'cash')
+    await tell(`💵 ${amount} taken out as cash. It is not spending until you use it.\n\n${original}`, [
+      [{ text: 'It wasn’t cash', callback_data: `real:${saved.id}` }],
+    ]);
+  const friends = saved.result === 'in' ? await friendButtons(user, saved.id, read.amount) : [];
   if (saved.result === 'in' && !saved.twin)
     await tell(
-      `${amount} came into ${read.app.name}. It is not counted as spending.${maybe}\n\n${original}`,
-      own,
+      `${amount} came into ${read.app.name}. It is not counted as spending.${friends.length > 1 ? ' Is a friend paying you back?' : ''}${maybe}\n\n${original}`,
+      [...friends, ...own],
     );
   if (saved.result === 'in' && saved.twin) {
     await tell(
       `${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.${maybe}\n\n${original}`,
-      [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }], ...own],
+      [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }], ...friends, ...own],
     );
   }
   if (saved.result === 'same')

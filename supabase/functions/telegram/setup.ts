@@ -13,6 +13,8 @@ export async function setup() {
       { command: 'today', description: "Today's spending" },
       { command: 'week', description: 'This week' },
       { command: 'money', description: 'Money in and out' },
+      { command: 'check', description: 'What still needs you' },
+      { command: 'owed', description: 'What friends still pay back' },
       { command: 'auto', description: 'Log payments from iPhone notifications' },
       { command: 'help', description: 'How to log spending' },
     ],

@@ -1,5 +1,5 @@
 // What the app knows about the signed-in person, and how it is loaded.
-import { addDays, addMonths, monthStart, today, weekStart } from '../shared/dates.js';
+import { addDays, addMonths, iso, joinRanges, monthStart, today, weekStart } from '../shared/dates.js';
 import { suggestLabel } from '../shared/labels.js';
 import { budgetAt, budgetRow, scopeOf } from '../shared/plan.js';
 import * as db from './db.js';
@@ -32,6 +32,9 @@ export const reset = (user = null) =>
     filter: null,
     movements: [],
     balances: [],
+    recent: { rows: [], movements: [] },
+    debts: [],
+    cash: null,
     week: weekStart(today()),
     weekRows: [],
     pickedDay: null,
@@ -98,30 +101,57 @@ export async function saveBudget(objective_id, changes, month = monthStart(today
   await loadLists();
 }
 
+// Asks for several ranges of days in as few requests as possible, and gives
+// back the rows of each range. day is the day of a row.
+async function inRanges(load, day, ranges) {
+  const parts = await Promise.all(
+    joinRanges(ranges).map(async ([from, to]) => ({ from, to, rows: await load(from, to) })),
+  );
+  return ranges.map(([from, to]) =>
+    parts
+      .find((p) => p.from <= from && p.to >= to)
+      .rows.filter((r) => {
+        const d = day(r);
+        return d >= from && d <= to;
+      }),
+  );
+}
+
 export async function loadSpending() {
-  const now = monthStart(today());
-  const week = weekStart(today());
-  const month = (from) => db.spendingsBetween(from, addDays(addMonths(from, 1), -1));
-  const [rows, thisMonth, weekRows, thisWeek, totals, movements, balances, review] = await Promise.all([
-    month(state.month),
-    state.month === now ? null : month(now),
-    db.spendingsBetween(addDays(state.week, -7), addDays(state.week, 6)),
-    state.week === week ? null : db.spendingsBetween(week, addDays(week, 6)),
+  const now = today();
+  const week = weekStart(now);
+  const month = (from) => [from, addDays(addMonths(from, 1), -1)];
+  // What still needs the person is looked for in the last 30 days, as in Telegram.
+  const recently = [addDays(now, -29), now];
+  const [spendings, movements, totals, balances, debts, cash] = await Promise.all([
+    inRanges(db.spendingsBetween, (r) => r.spent_on, [
+      month(state.month),
+      month(monthStart(now)),
+      [addDays(state.week, -7), addDays(state.week, 6)],
+      [week, addDays(week, 6)],
+      // The monthly report compares with the 3 months before.
+      [addMonths(state.reviewMonth, -3), month(state.reviewMonth)[1]],
+      recently,
+    ]),
+    inRanges(db.movementsBetween, (m) => iso(new Date(m.created_at)), [month(state.month), recently]),
     db.targetTotals(),
-    db.movementsBetween(state.month, addDays(addMonths(state.month, 1), -1)),
     db.balances(),
-    // The monthly report compares with the 3 months before.
-    db.spendingsBetween(addMonths(state.reviewMonth, -3), addDays(addMonths(state.reviewMonth, 1), -1)),
+    db.debts(),
+    db.lastCash(),
   ]);
+  const [rows, thisMonth, weekRows, thisWeek, review, recentRows] = spendings;
   Object.assign(state, {
     rows,
-    movements,
-    balances,
-    review,
-    thisMonth: thisMonth ?? rows,
+    thisMonth,
     weekRows,
+    thisWeek,
+    review,
+    movements: movements[0],
+    recent: { rows: recentRows, movements: movements[1] },
     totals,
-    thisWeek: thisWeek ?? weekRows.filter((r) => r.spent_on >= week),
+    balances,
+    debts,
+    cash,
   });
 }
 
