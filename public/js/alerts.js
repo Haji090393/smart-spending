@@ -1,8 +1,8 @@
 // Rules shared by the app and the Telegram bot.
 import { formatMoney, plain } from './money.js';
-import { supplyStatus, weeklyReport } from './report.js';
-import { addDays, monthStart, weekStart } from './dates.js';
-import { limitsOf, scopeOf, spentOf, stateOf } from './plan.js';
+import { sum, supplyStatus, weeklyReport } from './report.js';
+import { addDays, addMonths, formatDay, monthStart, weekStart } from './dates.js';
+import { budgetAt, budgetDue, inWallet, limitsOf, monthOf, scopeOf, spentOf, stateOf } from './plan.js';
 
 // One line for each wallet or label that went past 80% or 100% of its limit
 // between two lists of this month's spending.
@@ -55,6 +55,25 @@ export function eveningMessage({ rows, loggedToday, data, settings, supplies, to
   return parts.join('\n\n');
 }
 
+// Asks for the budget of a month that starts tomorrow, or has just started, or
+// '' when none is open. rows cover the month before it. Asked at most 4 times.
+export function budgetMessage({ rows, data, budgets, today }) {
+  const due = budgetDue(data, budgets, today);
+  if (!due || due.day > 3) return '';
+  const last = addMonths(due.month, -1);
+  const name = (day) => formatDay(day, { month: 'long' });
+  const then = budgetAt(data, budgets, last);
+  const month = rows.filter((r) => r.spent_on >= last && r.spent_on < due.month);
+  const lines = due.objectives.map((o) => {
+    const s = scopeOf(then, o.id);
+    const m = monthOf(s, month);
+    const over = s.wallets.filter((w) => w.kind === 'spend' && w.monthly_amount !== null)
+      .map((w) => ({ w, by: sum(inWallet(s, w, month)) - w.monthly_amount })).filter((x) => x.by > 0).sort((a, b) => b.by - a.by)[0];
+    return `${data.objectives.length > 1 ? `${s.name}: ` : ''}${formatMoney(m.spent)} spent in ${name(last)}${m.planned === null ? '' : ` of ${formatMoney(m.planned)}`}.${over ? ` ${over.w.name} went over by ${formatMoney(over.by)}.` : ''}`;
+  });
+  return [`🗓 ${name(due.month)} ${due.day === 0 ? 'starts tomorrow' : 'has started'}. What is your budget?`, '', ...lines, '', `Until you choose, ${name(last)}'s budget goes on.`].join('\n');
+}
+
 export function weekMessage({ rows, monthRows, data, today }) {
   const start = weekStart(today);
   const all = scopes(data);
@@ -69,6 +88,8 @@ function oneWeek(scope, { rows, monthRows, today, title }) {
   const lines = [`📊 This week${title}: ${formatMoney(r.total)}`];
   if (r.goal) lines.push(r.total > r.goal ? `${formatMoney(r.total - r.goal)} over your ${formatMoney(r.goal)} goal.` : `${formatMoney(r.goal - r.total)} left of your ${formatMoney(r.goal)} goal.`);
   if (r.fixedTotal) lines.push(`Fixed costs, not in the goal: ${formatMoney(r.fixedTotal)}`);
+  const given = sum(scope.spent(rows).filter((x) => x.spent_on >= r.start && x.spent_on <= r.end && scope.isGiven(x)));
+  if (given) lines.push(`Paid for other people: ${formatMoney(given)}`);
   const aside = scope.setAside(rows).filter((x) => x.spent_on >= r.start && x.spent_on <= r.end);
   if (aside.length) lines.push(`Set aside: ${formatMoney(aside.reduce((s, x) => s + x.amount, 0))}`);
   if (r.top.length) lines.push(r.top.slice(0, 3).map(({ id, amount }) => `• ${labels.find((l) => l.id === id)?.name ?? 'No label'}: ${formatMoney(amount)}`).join('\n'));

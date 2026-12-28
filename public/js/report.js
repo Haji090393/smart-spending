@@ -64,7 +64,7 @@ export function weeklyReport({ rows, monthRows, labels, limits = [], fixed = new
     const risk = limits
       .filter((l) => l.limit && !l.paid)
       .map((l) => {
-        const inside = monthRows.filter((r) => l.ids.has(r.label_id));
+        const inside = monthRows.filter(l.has);
         const once = sum(inside.filter((r) => l.fixed.has(r.label_id)));
         return { l, spent: sum(inside), forecast: once + ((sum(inside) - once) / dayOfMonth) * daysInMonth(today) };
       })

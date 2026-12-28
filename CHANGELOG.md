@@ -4,7 +4,37 @@
 
 - Personal and Family have an Entertainment label in Joy. In Personal it replaces Fun, and keeps its spending and limit.
 - Family has a Transport label in Home, and no longer suggests School fees.
-- Needs migration `0006_entertainment_transport`. It removes School fees from Family only where nothing uses it.
+- Needs migration `0010_entertainment_transport`. It removes School fees from Family only where nothing uses it. `0009` is left for work on another branch.
+
+## New look, types and month budgets (27 December 2026)
+
+- New look: white with pastel pink and round shapes. In every list, the colour of the round picture is the objective and the picture is the type. The app is light, unless Dark or Same as phone is chosen in Account.
+- Personal has a Food wallet with Groceries, Eating out, and Cafés & bars. Health is now Wellbeing, with Self-care, Medical and Fitness. Bills is split into Home bills, Phone and Subscriptions, in Family too. Existing labels are renamed or moved, and keep their spending.
+- A spending can be marked as paid for someone else. It keeps its type and counts in Giving. Words such as "mời bạn" or "dinner for friends" set it, and Telegram has a button for it.
+- "cho" (for) is no longer read as "chợ" (market), so "quà cho mẹ" is a gift.
+- Each month keeps its own budget. At 22:00 on the last day of a month, Telegram asks for the next one, and up to 3 more evenings while it isn't set. The budget can be kept in one tap or changed in the app.
+- Needs migration `0008_types_and_budgets`, then the bot, then the website.
+
+## Money in and out (27 December 2026)
+
+- The Spending and Money pages are now Money out and Money in. Money out lists the spending of all objectives together. Each row shows its objective and whether it matches a bank or Grab record. Filters show one objective, what needs checking, or what isn't counted.
+- Money in shows how much there is, from the newest balance of each bank account, and everything that came in.
+- Money moved between the person's own bank accounts counts as neither spending nor money in. Two notifications for the same amount, one out and one in, within 30 minutes are taken as a transfer, and so is one that names the other account. Any other can be marked in Telegram or the app, and changed back.
+- Quick add in the app finds the objective and label from the words, as Telegram does.
+- The bank's balance is compared between notifications. When money moved without a notification, the bot warns in Telegram and can save it as spending. The first notification only sets the starting balance.
+- `/money` in Telegram lists the last 7 days.
+- A payment typed after its notification was saved can be joined with it in one tap. A second app that is up to 3 hours late is asked about instead of counted again.
+- A refund whose description says the order was cancelled is read as money in.
+- The amount, description, balance and last 4 digits of the account are kept. The full text of a notification still isn't.
+- Needs migration `0007_money`. The website also gets the labelling of 26 December in its quick add.
+
+## Payments from iPhone notifications (bot only, 26 December 2026)
+
+- `/auto` in Telegram gives the steps and a private key for an iPhone shortcut (iOS 27 or later) that sends payment notifications to the bot. `/auto_off` stops it.
+- Fixed rules read Techcombank and Grab. MSB, Be and other apps are read when their text follows a common format, and the bot says so when it can't.
+- A payment announced by both a bank and Grab is saved once. When it isn't clear, the bot asks first. Money coming in is never saved, and a possible refund is pointed out.
+- Every notification that arrives is shown in Telegram, also when nothing is saved. Login codes are hidden and account numbers shortened.
+- Needs migration `0006_payments`. The website does not change.
 
 ## Telegram labelling (26 December 2026)
 

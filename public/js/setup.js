@@ -2,11 +2,12 @@
 // a draft, saved after every step, and become wallets and labels in one go.
 // The same steps add another objective, or change one that exists.
 import * as db from './db.js';
-import { addMonths, formatDay, today } from './dates.js';
+import { addMonths, formatDay, monthStart, today } from './dates.js';
 import { formatMoney, parseAmount, parseQuick } from './money.js';
-import { KINDS, TEMPLATES, scopeOf, targetPlan, weeklyGoal } from './plan.js';
+import { KINDS, TEMPLATES, givenFor, scopeOf, targetPlan, weeklyGoal } from './plan.js';
 import { amountInput, app, loadLists, needAmount, optionalAmount, refresh, scope, state, suggest } from './state.js';
-import { big, busy, closeSheet, field, form, h, icon, sheet, toast } from './ui.js';
+import { pictureOf } from './icons.js';
+import { big, busy, closeSheet, field, form, h, icon, sheet, tile, toast } from './ui.js';
 import { blocks } from './budget.js';
 
 const STEPS = {
@@ -25,13 +26,13 @@ function draftOf(kind) {
   const s = own ? scopeOf(state, own.id) : null;
   const total = own?.monthly_amount ?? null;
   const taken = new Set((s?.loose ?? []).map((l) => l.name));
-  const suggested = TEMPLATES[kind].map((t) => ({ id: id(), name: t.name, kind: t.kind, share: t.share, amount: null, on: !own, old: false,
+  const suggested = TEMPLATES[kind].map((t) => ({ id: id(), name: t.name, kind: t.kind, giving: t.giving, share: t.share, amount: null, on: !own, old: false,
     labels: t.labels.map((l) => ({ id: id(), name: l.name, on: l.on, old: false, fixed: l.fixed, goal: l.goal, limit: null, target: null, start: 0 })) }));
   const mine = (s?.wallets ?? []).map((w) => {
     const t = suggested.find((x) => x.name === w.name);
     const labels = s.labelsIn(w).map((l) => ({ id: l.id, name: l.name, on: true, old: true, fixed: l.fixed, limit: l.monthly_limit, target: l.target_amount, start: l.target_start, goal: t?.labels.find((x) => x.name === l.name)?.goal }));
     const extra = (t?.labels ?? []).filter((l) => !taken.has(l.name) && !labels.some((x) => x.name === l.name)).map((l) => ({ ...l, on: !labels.length && l.on }));
-    return { id: w.id, name: w.name, kind: w.kind, amount: w.monthly_amount, on: true, old: true, labels: [...labels, ...extra],
+    return { id: w.id, name: w.name, kind: w.kind, giving: w.giving, amount: w.monthly_amount, on: true, old: true, labels: [...labels, ...extra],
       share: w.monthly_amount !== null && total ? (w.monthly_amount / total) * 100 : t?.share ?? null };
   });
   const list = [...mine, ...suggested.filter((t) => !mine.some((w) => w.name === t.name))];
@@ -102,8 +103,10 @@ async function finish(message = 'Your wallets are ready.') {
 async function save(d) {
   const target = d.target;
   const list = on(d);
-  await db.upsert('objectives', [{ id: d.id, kind: d.kind, position: d.position, monthly_amount: d.total, weekly_goal: d.goal === undefined ? suggestedGoal(d) : d.goal }]);
-  if (list.length) await db.upsert('wallets', list.map((w, position) => ({ id: w.id, objective_id: d.id, name: w.name, kind: w.kind, monthly_amount: w.amount || null, position })));
+  const amounts = { monthly_amount: d.total, weekly_goal: d.goal === undefined ? suggestedGoal(d) : d.goal };
+  await db.upsert('objectives', [{ id: d.id, kind: d.kind, position: d.position, ...amounts }]);
+  if (list.length) await db.upsert('wallets', list.map((w, position) => ({ id: w.id, objective_id: d.id, name: w.name, kind: w.kind, giving: Boolean(w.giving), monthly_amount: w.amount || null, position })));
+  await db.upsert('month_budgets', [{ objective_id: d.id, month: monthStart(today()), ...amounts, wallets: Object.fromEntries(list.map((w) => [w.id, w.amount || null])) }]);
   // Labels and wallets that were unticked keep their spending.
   for (const l of list.flatMap((w) => w.labels.filter((x) => x.old && !x.on))) await db.update('labels', l.id, { wallet_id: null });
   const gone = d.wallets.filter((w) => w.old && !w.on).map((w) => w.id);
@@ -150,10 +153,10 @@ function welcome(d) {
   return [h('div', { class: 'welcome' },
     h('b', {}, 'Smart Spending'),
     h('h1', {}, 'Plan your money before you spend it.'),
-    h('ul', { class: 'shares' }, TEMPLATES.personal.map((w) => { const bar = h('i'); bar.style.width = `${w.share * 1.4}%`; return h('li', {}, h('span', {}, w.name), h('span', {}, bar, `${w.share}%`)); })),
-    h('p', {}, 'Split each month into 7 wallets. A wallet is a plan, not a bank account, so no money moves.'),
-    h('button', { type: 'button', class: 'ink wide next', onclick: (e) => busy(e.currentTarget, () => move(1)) }, h('span', {}, 'Start setup'), icon('arrow')),
-    h('button', { type: 'button', class: 'link', onclick: (e) => busy(e.currentTarget, async () => { if (has) await cancel(); else { d.target = null; await save(d); await finish(); } }) }, has ? 'Cancel' : 'Skip and use these 7 wallets'))];
+    h('ul', { class: 'shares' }, TEMPLATES.personal.map((w) => { const bar = h('i'); bar.style.width = `${w.share * 2}%`; return h('li', {}, tile(pictureOf(w.name)), h('span', {}, w.name), h('span', {}, bar, `${w.share}%`)); })),
+    h('p', {}, `Split each month into ${TEMPLATES.personal.length} wallets. A wallet is a plan, not a bank account, so no money moves.`),
+    h('button', { type: 'button', class: 'main wide next', onclick: (e) => busy(e.currentTarget, () => move(1)) }, h('span', {}, 'Start setup'), icon('arrow')),
+    h('button', { type: 'button', class: 'link', onclick: (e) => busy(e.currentTarget, async () => { if (has) await cancel(); else { d.target = null; await save(d); await finish(); } }) }, has ? 'Cancel' : `Skip and use these ${TEMPLATES.personal.length} wallets`))];
 }
 
 function objective(d) {
@@ -207,7 +210,7 @@ function wallets(d) {
     const inside = h('div', { class: 'inside', hidden: true }, chips, h('div', { class: 'row' }, own, h('button', { type: 'button', onclick: addOwn }, 'Add')));
     list();
     return h('li', {}, h('div', { class: 'row' },
-      h('input', { type: 'checkbox', checked: w.on, 'aria-label': w.name, onchange: (e) => { w.on = e.target.checked; count(); } }),
+      h('input', { type: 'checkbox', checked: w.on, 'aria-label': w.name, onchange: (e) => { w.on = e.target.checked; count(); } }), tile(pictureOf(w.name)),
       h('button', { type: 'button', class: 'open grow', 'aria-expanded': 'false', onclick: (e) => { inside.hidden = !inside.hidden; e.currentTarget.setAttribute('aria-expanded', String(!inside.hidden)); } }, h('span', { class: 'grow' }, h('b', {}, w.name), detail))), inside);
   };
   const list = h('ul', { class: 'list pick' }, d.wallets.map(row));
@@ -354,7 +357,7 @@ function first(d) {
       const quick = parseQuick(input.value);
       if (!quick) throw new Error('Add an amount, such as “45k lunch”, or tap Skip.');
       if (quick.amount < 1000) throw new Error(`Did you mean ${quick.amount}k? Please type the amount in full.`);
-      await db.insert('spendings', [{ amount: quick.amount, note: quick.note.slice(0, 500), label_id: suggest(quick.note, s), objective_id: d.id, spent_on: today(), source: 'quick' }]);
+      await db.insert('spendings', [{ amount: quick.amount, note: quick.note.slice(0, 500), label_id: suggest(quick.note, s), given: givenFor(quick.note, s, suggest(quick.note, s)), objective_id: d.id, spent_on: today(), source: 'quick' }]);
       await loadLists();
       await refresh();
       await finish(`Saved ${formatMoney(quick.amount)}. Your wallets are ready.`);

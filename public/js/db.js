@@ -1,4 +1,5 @@
 import { SUPABASE_KEY, SUPABASE_URL } from './config.js';
+import { addDays, toDate } from './dates.js';
 
 export const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -21,6 +22,22 @@ export async function spendingsBetween(from, to) {
     if (page.length < PAGE) return rows;
   }
 }
+
+// Money in and out, read from the phone's notifications.
+export async function movementsBetween(from, to) {
+  const rows = [];
+  for (;;) {
+    const page = await ask(client.from('movements').select('*')
+      .gte('created_at', toDate(from).toISOString()).lt('created_at', toDate(addDays(to, 1)).toISOString())
+      .order('placed_at').order('id').range(rows.length, rows.length + PAGE - 1));
+    rows.push(...page);
+    if (page.length < PAGE) return rows;
+  }
+}
+
+export const balances = () => ask(client.from('balances').select('*'));
+// Marks a bank movement as money moved between the person's own accounts.
+export const markTransfer = (id, on) => ask(client.rpc('mark_transfer', { p_id: id, p_on: on }));
 
 // The latest choices, used to suggest a label.
 export const recentChoices = () =>

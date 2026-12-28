@@ -1,6 +1,6 @@
 // Objectives, wallets and labels: the suggested set, and the sums over it.
 // Shared by the app and the Telegram bot.
-import { addMonths } from './dates.js';
+import { addDays, addMonths, monthStart } from './dates.js';
 import { learnedLabel, suggestLabel } from './labels.js';
 import { plain } from './money.js';
 import { limitState, sum } from './report.js';
@@ -14,13 +14,14 @@ export const KINDS = {
 // name, kind, share of the month in percent, labels. After a label's name:
 // "!" is a fixed cost, "?" starts unticked, "*" is the first savings target.
 const wallets = (...list) => list.map(([name, kind, share, labels]) => ({
-  name, kind, share,
+  name, kind, share, giving: name === 'Giving',
   labels: labels.split(', ').map((l) => ({ name: l.replace(/[!?*]$/, ''), fixed: l.endsWith('!'), on: !l.endsWith('?'), goal: l.endsWith('*') })),
 }));
 export const TEMPLATES = {
   personal: wallets(
-    ['Essentials', 'spend', 50, 'Rent!, Bills!, Groceries, Food & drink, Transport, Laundry & home'],
-    ['Health', 'spend', 5, 'Medicine, Check-ups, Gym'],
+    ['Essentials', 'spend', 30, 'Rent!, Home bills!, Phone!, Subscriptions!, Home supplies, Transport'],
+    ['Food', 'spend', 20, 'Groceries, Eating out, Cafés & bars'],
+    ['Wellbeing', 'spend', 5, 'Self-care, Medical, Fitness'],
     ['Joy', 'spend', 10, 'Entertainment, Shopping, Travel'],
     ['Growth', 'spend', 10, 'Courses, Books, Events?'],
     ['Giving', 'spend', 5, 'Gifts, Parents, Charity'],
@@ -28,10 +29,10 @@ export const TEMPLATES = {
     ['Future', 'save', 10, 'Saving, Investment, Retirement?'],
   ),
   family: wallets(
-    ['Home', 'spend', 30, 'Rent!, Bills!, Transport, Laundry & home, Repairs'],
-    ['Food', 'spend', 25, 'Groceries, Eating out'],
+    ['Home', 'spend', 30, 'Rent!, Home bills!, Phone!, Subscriptions!, Transport, Home supplies, Repairs'],
+    ['Food', 'spend', 25, 'Groceries, Eating out, Cafés & bars'],
     ['Children', 'spend', 15, 'Childcare, Toys & clothes'],
-    ['Health', 'spend', 5, 'Medicine, Check-ups'],
+    ['Wellbeing', 'spend', 5, 'Self-care, Medical, Fitness'],
     ['Joy', 'spend', 5, 'Entertainment, Outings, Travel, Gifts'],
     ['Safety', 'save', 10, 'Emergency fund*, Insurance'],
     ['Future', 'save', 10, 'Saving, Education fund, Investment?'],
@@ -58,18 +59,22 @@ export function scopeOf(data, id) {
   const main = !objectives.length || objective === objectives[0];
   const walletOf = new Map(data.wallets.map((w) => [w.id, w]));
   const labelOf = new Map(data.labels.map((l) => [l.id, l]));
-  const wallet = (row) => walletOf.get(labelOf.get(row.label_id)?.wallet_id);
+  const home = (row) => walletOf.get(labelOf.get(row.label_id)?.wallet_id);
   const known = new Set(objectives.map((o) => o.id));
   const has = (row) => {
-    const place = wallet(row)?.objective_id ?? (known.has(row.objective_id) ? row.objective_id : null);
+    const place = home(row)?.objective_id ?? (known.has(row.objective_id) ? row.objective_id : null);
     return place ? place === objective.id : main;
   };
-  const saved = (row) => wallet(row)?.kind === 'save';
+  const saved = (row) => home(row)?.kind === 'save';
   const mine = data.wallets.filter((w) => w.objective_id === objective.id).sort(byPosition);
+  // What was paid for someone else counts in the Giving wallet, if there is one.
+  const giving = mine.find((w) => w.giving) ?? null;
+  const wallet = (row) => (row.given && giving && !saved(row) && has(row) ? giving : home(row));
   const loose = main ? data.labels.filter((l) => !l.wallet_id) : [];
   const labels = [...mine.flatMap((w) => data.labels.filter((l) => l.wallet_id === w.id).sort(byPosition)), ...loose];
   return {
-    objective, main, wallets: mine, labels, loose, wallet,
+    objective, main, wallets: mine, labels, loose, wallet, giving,
+    isGiven: (row) => Boolean(giving) && wallet(row) === giving && home(row) !== giving,
     name: KINDS[objective.kind].name,
     labelsIn: (w) => labels.filter((l) => l.wallet_id === w.id),
     spent: (rows) => rows.filter((r) => has(r) && !saved(r)),
@@ -94,21 +99,54 @@ export function monthOf(scope, rows) {
   };
 }
 
-// The limits to watch: spending wallets first, then labels.
+// The limits to watch: spending wallets first, then labels. has tells whether a
+// spending uses a limit. What was paid for someone else leaves its own label's.
 export function limitsOf(scope) {
   return [
     ...scope.wallets.filter((w) => w.kind === 'spend' && w.monthly_amount !== null)
-      .map((w) => ({ name: `${w.name} wallet`, limit: w.monthly_amount, ids: new Set(scope.labelsIn(w).map((l) => l.id)), fixed: scope.fixed })),
+      .map((w) => ({ name: `${w.name} wallet`, limit: w.monthly_amount, has: (r) => scope.wallet(r)?.id === w.id, fixed: scope.fixed })),
     ...scope.labels.filter((l) => l.monthly_limit !== null && l.monthly_limit !== undefined && scope.wallets.find((w) => w.id === l.wallet_id)?.kind !== 'save')
-      .map((l) => ({ name: l.name, limit: l.monthly_limit, ids: new Set([l.id]), fixed: scope.fixed, paid: l.fixed })),
+      .map((l) => ({ name: l.name, limit: l.monthly_limit, has: labelHas(scope, l), fixed: scope.fixed, paid: l.fixed })),
   ];
 }
-export const spentOf = (limit, rows) => sum(rows.filter((r) => limit.ids.has(r.label_id)));
+export const labelHas = (scope, label) => (r) => r.label_id === label.id && !scope.isGiven(r);
+export const spentOf = (limit, rows) => sum(rows.filter(limit.has));
 // A fixed cost is expected to reach its limit, so only going over counts.
 export const stateOf = (limit, spent) => {
   const state = limitState(spent, limit.limit);
   return limit.paid && state === 'near' ? 'ok' : state;
 };
+
+// ---------- A budget for each month ----------
+
+// The same plan with the amounts of one month: those of the newest month that
+// was set up to then. budgets are the rows of month_budgets.
+export function budgetAt(data, budgets, month) {
+  const rows = new Map();
+  for (const b of [...budgets].sort((x, y) => (x.month < y.month ? -1 : 1))) if (b.month <= month) rows.set(b.objective_id, b);
+  return {
+    ...data,
+    objectives: data.objectives.map((o) => { const b = rows.get(o.id); return b ? { ...o, monthly_amount: b.monthly_amount, weekly_goal: b.weekly_goal } : o; }),
+    wallets: data.wallets.map((w) => { const b = rows.get(w.objective_id); return b && w.id in b.wallets ? { ...w, monthly_amount: b.wallets[w.id] } : w; }),
+  };
+}
+
+// The row that keeps one objective's amounts for a month. data has the amounts
+// to start from, and changes has the new ones.
+export function budgetRow(data, objective_id, month, changes = {}) {
+  const o = data.objectives.find((x) => x.id === objective_id);
+  const wallets = Object.fromEntries(data.wallets.filter((w) => w.objective_id === objective_id).map((w) => [w.id, w.monthly_amount]));
+  return { objective_id, month, monthly_amount: o?.monthly_amount ?? null, weekly_goal: o?.weekly_goal ?? null, ...changes, wallets: { ...wallets, ...changes.wallets } };
+}
+
+// The month to set a budget for, and the objectives still without one. It is
+// asked from the last day of the month before. Null when nothing is open.
+export function budgetDue(data, budgets, today) {
+  const next = addMonths(today, 1);
+  const month = addDays(today, 1) === next ? next : monthStart(today);
+  const open = budgetAt(data, budgets, month).objectives.filter((o) => o.monthly_amount !== null && !budgets.some((b) => b.objective_id === o.id && b.month === month));
+  return open.length ? { month, objectives: open.sort(byPosition), day: month === next ? 0 : Number(today.slice(8)) } : null;
+}
 
 // A week's share of what is left after setting aside and fixed costs.
 export function weeklyGoal(amount, setAside, fixed) {
@@ -145,6 +183,21 @@ export function takeObjective(text, objectives) {
   const [first] = objectives.map((o) => ({ o, at: at(o.kind) })).filter((x) => x.at < Infinity).sort((a, b) => a.at - b.at);
   return first?.o ?? null;
 }
+
+// Words that say a spending was a treat, or for a friend or relative. Without
+// accents, "moi" is also "new" and "cho" is also "market", so a person must
+// follow. "With a friend" is left out: the person may have paid only their part.
+const PERSON = 'me|mum|mom|ma|bo|bo me|ba me|ban|ban be|em|anh|chi|ong|ba ngoai|ba noi|ong ba|co|di|chu|bac|chau|nguoi yeu|dong nghiep';
+const GIVEN = new RegExp(`\\b(treat|treated|treating)\\b|\\bfor (my |a |our )?(mom|mum|mother|dad|father|parents|friends?|sister|brother|grandma|grandpa|aunt|uncle|cousin|niece|nephew|colleagues?)\\b|\\b(moi|dai|bao|cho|tang|bieu) (${PERSON})\\b`);
+export function saysGiven(text) {
+  const accents = String(text ?? '').normalize('NFC').toLowerCase();
+  if (/(?<!\p{L})mời(?!\p{L})|(?<!ưu )(?<!\p{L})đãi(?!\p{L})/u.test(accents)) return true;
+  // With accents, "mới", "dài", "chợ" and "bán" are other words.
+  return GIVEN.test(flat(accents.replace(/(?<!\p{L})(mới|dài|dại|chợ|chờ|báo|bào|bán|bàn|bạn hàng|cổ|cỏ|đi|chỉ)(?!\p{L})/gu, 'x')));
+}
+
+// Whether a new spending with this note starts as paid for someone else.
+export const givenFor = (note, scope, label_id) => saysGiven(note) && scope.isGiven({ given: true, label_id, objective_id: scope.objective.id });
 
 // Where a spending belongs: the objective it names, else what was chosen
 // before for the same words, else the main objective, else any that fits.

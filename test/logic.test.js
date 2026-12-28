@@ -2,15 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatMoney, parseAmount, parseQuick } from '../public/js/money.js';
 import { learnedLabel, suggestLabel } from '../public/js/labels.js';
-import { TEMPLATES, limitsOf, monthOf, placeFor, scopeOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
+import { TEMPLATES, budgetAt, budgetDue, budgetRow, givenFor, inWallet, limitsOf, monthOf, placeFor, saysGiven, scopeOf, spentOf, takeObjective, targetPlan, weeklyGoal } from '../public/js/plan.js';
+import { moneyList, readPayment, showNotification } from '../public/js/payments.js';
 import { bestReading, readReceipt } from '../public/js/receipt.js';
-import { boughtSupplies, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
+import { boughtSupplies, budgetMessage, crossedLimits, eveningMessage, weekMessage } from '../public/js/alerts.js';
 import { limitState, supplyStatus, weeklyReport } from '../public/js/report.js';
 import { addMonths, weekStart } from '../public/js/dates.js';
 
 const lines = (text, confidence = 95) => text.trim().split('\n').map((t) => ({ text: t, confidence }));
 const TODAY = '2026-12-26';
-const limit = (id, name, amount, rest) => ({ name, limit: amount, ids: new Set([id]), fixed: new Set(), ...rest });
+const limit = (id, name, amount, rest) => ({ name, limit: amount, has: (r) => r.label_id === id, fixed: new Set(), ...rest });
 
 // One main objective with a spending and a savings wallet, and a second one.
 const PLAN = {
@@ -41,7 +42,6 @@ test('wallet limits warn, savings and paid rent do not', () => {
 
 test('the suggested split, weekly goal and target dates add up', () => {
   for (const kind of ['personal', 'family']) assert.equal(TEMPLATES[kind].reduce((s, w) => s + w.share, 0), 100);
-  for (const list of Object.values(TEMPLATES)) assert.equal(list.length, 7);
   assert.equal(weeklyGoal(20000000, 4000000, 6000000), 2300000);
   assert.equal(weeklyGoal(1000000, 900000, 200000), null);
   assert.deepEqual(targetPlan({ target: 30000000, saved: 0, rate: 2000000, today: TODAY }), { left: 30000000, months: 15, by: '2028-03-01', blocks: 15 });
@@ -66,7 +66,7 @@ test('spending goes to the right objective and label, and corrections are rememb
   const pick = (note, history) => { const p = placeFor(note, { objectives, wallets, labels }, history); return p.label_id ?? p.scope.objective.id; };
   assert.equal(pick('lunch for business'), 'business/Operations/Meals');
   assert.equal(pick('grab for business'), 'business/Operations/Transport');
-  assert.equal(pick('lunch'), 'personal/Essentials/Food & drink');
+  assert.equal(pick('lunch'), 'personal/Food/Eating out');
   assert.equal(pick('facebook ads'), 'business/Marketing/Ads'); // only Business has it
   assert.equal(pick('xyz for business'), 'business');
   assert.equal(pick('xyz'), 'personal');
@@ -76,14 +76,14 @@ test('spending goes to the right objective and label, and corrections are rememb
   assert.equal(pick('cgv'), 'personal/Joy/Entertainment');
   assert.equal(pick('fun'), 'personal/Joy/Entertainment');
   // A correction moves the same words, also inside a longer note.
-  const moved = [chose('client coffee', 'business/Operations/Meals'), chose('client coffee', 'personal/Essentials/Food & drink')];
+  const moved = [chose('client coffee', 'business/Operations/Meals'), chose('client coffee', 'personal/Food/Cafés & bars')];
   assert.equal(pick('client coffee', moved), 'business/Operations/Meals');
   assert.equal(pick('client coffee with An', moved), 'business/Operations/Meals');
-  assert.equal(pick('coffee', moved), 'personal/Essentials/Food & drink');
+  assert.equal(pick('coffee', moved), 'personal/Food/Cafés & bars');
   // Naming the objective teaches nothing about the words alone.
-  assert.equal(pick('lunch', [chose('lunch for business', 'business/Operations/Meals')]), 'personal/Essentials/Food & drink');
+  assert.equal(pick('lunch', [chose('lunch for business', 'business/Operations/Meals')]), 'personal/Food/Eating out');
   // A longer keyword beats a shorter earlier choice.
-  assert.equal(learnedLabel('nước giặt', labels, [chose('nước', 'personal/Essentials/Bills')]), null);
+  assert.equal(learnedLabel('nước giặt', labels, [chose('nước', 'personal/Essentials/Home bills')]), null);
 });
 
 test('the Telegram week keeps objectives, fixed costs and savings apart', () => {
@@ -110,18 +110,63 @@ test('quick text finds the amount and keeps the rest as the note', () => {
 
 test('labels come from past choices, then names, then keywords', () => {
   const labels = TEMPLATES.personal.flatMap((w) => w.labels).map((l) => ({ ...l, id: l.name }));
-  assert.equal(suggestLabel('Nước giặt túi 3,6L', labels), 'Laundry & home');
-  assert.equal(suggestLabel('Cà phê sữa', labels), 'Food & drink');
+  assert.equal(suggestLabel('Nước giặt túi 3,6L', labels), 'Home supplies');
+  assert.equal(suggestLabel('Cà phê sữa', labels), 'Cafés & bars');
   assert.equal(suggestLabel('Cà phê sữa', labels, [{ shop: '', note: 'cà phê sữa', label_id: 'Shopping' }]), 'Shopping');
   assert.equal(suggestLabel('Pets food', [{ id: 'p', name: 'Pets' }]), 'p');
   assert.equal(suggestLabel('xyz', labels), null);
   assert.equal(suggestLabel('karaoke', [{ id: 'f', name: 'Fun' }]), 'f');
   // Labels from version 1, and other objectives, get the nearest one they have.
-  assert.equal(suggestLabel('thuốc cảm', labels), 'Medicine');
+  assert.equal(suggestLabel('thuốc cảm', labels), 'Medical');
   assert.equal(suggestLabel('thuốc cảm', [{ id: 'h', name: 'Health' }]), 'h');
   assert.equal(suggestLabel('tiền nhà', [{ id: 'b', name: 'Bills' }]), 'b');
   assert.equal(suggestLabel('bún chả', TEMPLATES.family.flatMap((w) => w.labels).map((l) => ({ ...l, id: l.name }))), 'Eating out');
   assert.equal(suggestLabel('facebook ads', TEMPLATES.business.flatMap((w) => w.labels).map((l) => ({ ...l, id: l.name }))), 'Ads');
+});
+
+test('shops, bills and treatments get their own type, and “cho” is not a market', () => {
+  const labels = TEMPLATES.personal.flatMap((w) => w.labels).map((l) => ({ ...l, id: l.name }));
+  const cases = {
+    'Self-care': ['gội đầu', 'massage', 'spa', 'cắt tóc', 'massage cho mẹ'], Groceries: ['siêu thị', 'đi chợ', 'di cho', 'Co.opmart'], 'Eating out': ['nhà hàng', 'lẩu cho bạn', 'GrabFood'],
+    'Cafés & bars': ['cà phê', 'wine bar', 'trà sữa'], Subscriptions: ['iCloud', 'GG photos', 'ChatGPT', 'ClaudeAI'], Phone: ['viettel', 'nạp điện thoại'], 'Home bills': ['tiền nước', 'tiền điện'],
+    Transport: ['Green SM', 'grab', 'xăng'], Shopping: ['shopee', 'tiktok shop', 'áo mới'], Gifts: ['quà cho mẹ'], 'Home supplies': ['dầu gội', 'nước giặt'],
+  };
+  for (const [name, notes] of Object.entries(cases)) for (const note of notes) assert.equal(suggestLabel(note, labels), name, note);
+});
+
+test('a treat counts in Giving and leaves the wallet of its label', () => {
+  for (const note of ['mời bạn ăn phở', 'lẩu cho bạn', 'dinner for friends', 'quà cho mẹ', 'treat An']) assert.equal(saysGiven(note), true, note);
+  for (const note of ['áo mới', 'đi chợ', 'ăn tối với bạn', 'ưu đãi', 'bán bạn', 'lunch for business', 'áo dài']) assert.equal(saysGiven(note), false, note);
+  const data = { ...PLAN, wallets: [...PLAN.wallets, { id: 'g', objective_id: 'P', name: 'Giving', kind: 'spend', giving: true, monthly_amount: 1000000, position: 2 }], labels: [...PLAN.labels.map((l) => (l.id === 'food' ? { ...l, monthly_limit: 500000 } : l)), { id: 'gifts', name: 'gifts', wallet_id: 'g', position: 9, monthly_limit: null }] };
+  const s = scopeOf(data, 'P');
+  const rows = [spend('food', 480000, '2026-12-23', { given: true }), spend('food', 100000), spend('fund', 50000, '2026-12-23', { given: true }), spend('ads', 70000, '2026-12-23', { given: true })];
+  const amounts = (scope, id) => inWallet(scope, scope.wallets.find((w) => w.id === id), rows).map((r) => r.amount);
+  assert.deepEqual([amounts(s, 'g'), amounts(s, 'e'), amounts(s, 's')], [[480000], [100000], [50000]]);
+  assert.equal(monthOf(s, rows).spent, 580000); // still counted once
+  assert.deepEqual(limitsOf(s).map((l) => [l.name, spentOf(l, rows)]), [['Essentials wallet', 100000], ['Giving wallet', 480000], ['food', 100000]]);
+  // An objective without such a wallet ignores it.
+  assert.deepEqual(amounts(scopeOf(data, 'B'), 'm'), [70000]);
+  assert.deepEqual([givenFor('lẩu cho bạn', s, 'food'), givenFor('quà cho mẹ', s, 'gifts'), givenFor('ads for my friend', scopeOf(data, 'B'), 'ads')], [true, false, false]);
+});
+
+test('each month keeps its budget, and is asked for until it has one', () => {
+  const december = budgetRow(PLAN, 'P', '2026-12-01');
+  assert.deepEqual(december.wallets, { e: 10000000, s: 4000000 });
+  const january = budgetRow(PLAN, 'P', '2027-01-01', { monthly_amount: 15000000, wallets: { e: 8000000 } });
+  const at = (month) => { const d = budgetAt(PLAN, [january, december], month); return [d.objectives[0].monthly_amount, ...d.wallets.map((w) => w.monthly_amount)]; };
+  assert.deepEqual(at('2026-12-01'), [20000000, 10000000, 4000000, 1000000]);
+  assert.deepEqual(at('2027-03-01'), [15000000, 8000000, 4000000, 1000000]);
+  const due = (today, budgets = [december]) => { const d = budgetDue(PLAN, budgets, today); return d && [d.month, d.day, d.objectives.map((o) => o.id).join()]; };
+  assert.equal(due('2026-12-30'), null);
+  assert.deepEqual(due('2026-12-31'), ['2027-01-01', 0, 'P']); // Business has no budget to renew
+  assert.deepEqual(due('2027-01-02'), ['2027-01-01', 2, 'P']);
+  assert.equal(due('2026-12-31', [december, january]), null);
+  assert.deepEqual(due('2027-02-28', [december, january]), ['2027-03-01', 0, 'P']);
+  const rows = [spend('rent', 9000000), spend('food', 3000000), spend('food', 1, '2027-01-01')];
+  const text = budgetMessage({ rows, data: PLAN, budgets: [december], today: '2026-12-31' });
+  assert.match(text, /January starts tomorrow\. What is your budget\?\n\nPersonal: 12\.000\.000đ spent in December of 16\.000\.000đ\. Essentials went over by 2\.000\.000đ\./);
+  assert.match(budgetMessage({ rows, data: PLAN, budgets: [december], today: '2027-01-03' }), /January has started/);
+  assert.equal(budgetMessage({ rows, data: PLAN, budgets: [december], today: '2027-01-04' }), '');
 });
 
 const receipt = `SIÊU THỊ MẪU
@@ -239,4 +284,53 @@ test('the evening message follows the settings and stays quiet otherwise', () =>
   assert.match(eveningMessage({ ...all, rows: [], supplies: [] }), /^📝 Nothing logged today/);
   assert.equal(eveningMessage({ ...all, settings: {} }), '');
   assert.match(eveningMessage({ ...all, today: '2026-12-27', supplies: [] }), /📊 This week: 90\.000đ\n10\.000đ left of your 100\.000đ goal/);
+});
+
+test('payment notifications: spending, money in, holds and offers', () => {
+  const read = (app, title, text) => { const r = readPayment({ app, title, text }); return [r.kind, r.amount, r.note, r.names.join()]; };
+  const bank = (title, note) => read('Techcombank', title, `Tài khoản: 19000000000001\nSố dư: VND 2,350,000\n${note}`);
+  assert.deepEqual(bank('- VND 45,000', 'THANH TOAN QUA MOCA SO THE 400000...1111 NGAY 26/12/2026 APPCODE 123456'), ['out', 45000, 'Grab', 'grab']);
+  assert.deepEqual(bank('- VND 1,250,000', 'NGUYEN VAN A tien com FT26360123456789'), ['out', 1250000, 'NGUYEN VAN A tien com', '']);
+  assert.deepEqual(bank('+ VND 500,000', 'NGUYEN VAN A TRANSFER-261226- 07:56:37').slice(0, 2), ['in', 500000]);
+  assert.deepEqual(read('Grab', 'Your GrabFood order has been confirmed', 'VND 45.000 has been charged to your card 1111. We’ve sent your order to the restaurant.'), ['out', 45000, 'GrabFood', '']);
+  assert.deepEqual(read('Grab', 'VND 58.000 was charged to your card', "You'll be refunded if your booking is unsuccessful. Hang tight as we get you a ride!"), ['out', 58000, 'Grab ride', '']);
+  assert.deepEqual(read('com.grabtaxi.iphone', 'Grab', 'Your MoMo has been charged VND 73.000 for booking A-ABC123.'), ['out', 73000, 'Grab', 'momo']);
+  const kind = (...args) => read(...args)[0];
+  assert.equal(kind('Grab', '₫70000.00 is currently on hold', "You'll only be charged the final amount once the service is complete."), 'ignore');
+  assert.equal(kind('Grab', 'You earned 100 GrabCoins from your ride', 'Check out the catalogue'), 'ignore');
+  assert.equal(kind('Grab', 'Giảm ngay 50.000đ', 'Đặt GrabFood hôm nay'), 'ignore');
+  assert.equal(kind('Techcombank', 'Mã OTP 123456', 'Giao dịch - VND 45,000'), 'ignore');
+  assert.equal(kind('Techcombank', '- VND 45,000', 'Giao dịch không thành công'), 'ignore');
+  assert.deepEqual(read('MSB', 'MSB', 'TK 0123xxx789 -45,000VND luc 12:05. So du 2,350,000VND. ND: tra tien an').slice(0, 3), ['out', 45000, 'tra tien an']);
+  assert.equal(kind('Be', 'Chuyến đi hoàn tất', 'Tổng cộng 52.000đ'), 'unsure');
+  assert.equal(readPayment({ app: 'Techcombank', title: '- VND 300,000', text: 'Số dư: VND 1,000\nNAP TIEN VAO VI MOMO' }).topUp, true);
+});
+
+test('a shown notification hides login codes and full account numbers', () => {
+  const text = 'Tài khoản: 19000000001234\nSố dư: VND 2,350,000\nTHANH TOAN 400000...1111 NGAY 26/12/2026';
+  assert.equal(showNotification({ title: '+ VND 388', text }), '+ VND 388\nTài khoản: …1234\nSố dư: VND 2,350,000\nTHANH TOAN 400000...1111 NGAY 26/12/2026');
+  assert.doesNotMatch(showNotification({ title: 'Techcombank', text: 'Mã OTP của bạn là 123456' }), /\d/);
+});
+
+test('a bank notification gives its balance and account', () => {
+  const read = (app, title, text) => { const r = readPayment({ app, title, text }); return [r.balance, r.account, r.note]; };
+  assert.deepEqual(read('Techcombank', '+ VND 7,000', 'Tài khoản: 19000000001234\nSố dư: VND 1,500,000\nNGUYEN VAN A chuyen tien'), [1500000, '1234', 'NGUYEN VAN A chuyen tien']);
+  assert.deepEqual(read('MSB', 'MSB', 'TK 0123xxx789 -45,000VND luc 12:05. So du 2,350,000VND. ND: an trua'), [2350000, '3789', 'an trua']);
+});
+
+test('money in and out: one line for each movement, and what does not match', () => {
+  const at = (minute) => `2026-12-26T09:${minute}:00Z`;
+  const move = (id, minute, state, amount, rest) => ({ id, app: 'techcombank', created_at: at(minute), placed_at: at(minute), state, amount, note: '', gap: 0, gap_spending: null, twin: null, spending: null, ...rest });
+  const spend = (id, amount, note) => ({ id, amount, note, shop: '', spent_on: TODAY, created_at: at('30') });
+  const list = moneyList([
+    move('a', '01', 'saved', 45000, { spending: spend('a', 45000, 'GrabFood') }),
+    move('b', '02', 'same', 45000, { app: 'grab', twin: 'a', spending: spend('a', 45000, 'GrabFood') }),
+    move('c', '03', 'in', 5000, { incoming: true, gap: -32000 }),
+    move('d', '04', 'saved', 9000, { note: 'tea' }),
+  ], [spend('a', 45000, 'GrabFood'), spend('h', 20000, 'cash')], (t) => t.slice(0, 10));
+  assert.deepEqual([list.in, list.out], [5000, 65000]);
+  assert.deepEqual(list.rows.map((r) => [r.id, r.status, r.check]), [
+    ['h', '', false], ['d', 'Removed from your spending', false], ['c', '', false], ['gap-c', 'No notification arrived', true], ['a', '', false],
+  ]);
+  assert.deepEqual(list.rows.at(-1).apps, ['Techcombank', 'Grab']);
 });
