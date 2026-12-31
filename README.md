@@ -1,33 +1,54 @@
 # Smart Spending
 
-**Know where your money goes in Vietnam, without typing every expense.**
+**One person, one bank account, many purposes. See what you really spend on each.**
 
-Smart Spending is a phone app and a Telegram bot for daily money in Vietnamese đồng. Your bank's notifications become a spending list, and the list becomes three answers: what you have, what is left to spend this month, and what changed.
+On a busy day you pay for your own lunch, the family's groceries and a client's meal, often from the same bank account. The bank shows one long list, so you can't tell whether your life, your home or your work is what costs so much.
+
+Smart Spending splits that list by **objective**: Personal, Family and Business. It is a phone app and a Telegram bot for money in Vietnamese đồng, and most payments log themselves from your bank's notifications.
 
 **Open the app:** https://smart-spending-ten.vercel.app · **Telegram bot:** [@haji_spending_bot](https://t.me/haji_spending_bot)
 
-## What it is for
+## Objectives: what the money was for
 
-1. **Make logging nearly effortless.** Most people stop tracking because typing every coffee is tiring. Here a bank notification, a photo of a receipt or a message such as `45k lunch` is enough.
-2. **Show numbers you can trust.** A transfer between your own accounts isn't spending. A refund isn't income. When friends share a bill, only your part counts.
-3. **Help you decide before the month is over.** You see what is left while you can still change something, not a chart afterwards.
+Here is one made-up day. The bank only says that 2.465.000đ went out.
 
-## Why it helps
+| You send | Objective | Wallet and label |
+|---|---|---|
+| `45k lunch` | **Personal** | Food, Eating out |
+| `650k groceries for family` | **Family** | Food, Groceries |
+| `480k lunch for business` | **Business** | Operations, Meals |
+| `1tr2 ads for business` | **Business** | Marketing, Ads |
+| `90k grab for business` | **Business** | Operations, Transport |
 
-| Without it | With Smart Spending |
+Split by objective, the same day reads differently:
+
+| Objective | Spent |
 |---|---|
-| Payments are spread over banks, Grab, Shopee, e-wallets and cash | One list. A payment that both your bank and Grab announce counts once |
-| You pay for the whole table, and the month looks far too expensive | Your share counts, and the rest is listed as owed to you |
-| Home, personal and business money are mixed together | Each has its own budget, from the same bank account |
-| You find out at the end of the month | Telegram tells you when a wallet reaches 80% of its limit |
-| A forgotten payment goes unnoticed | With Techcombank and MSB, the bot warns when the balance moved without a record |
+| Personal | 45.000đ |
+| Family | 650.000đ |
+| Business | 1.770.000đ |
+
+It wasn't an expensive day for you. It was a working day. Two of these payments are lunch, so a list by category alone would have mixed them.
+
+**Each objective has its own:**
+
+- **budget** for the month, so a busy month at work doesn't use up your own money on paper
+- **wallets**, the parts of that budget, such as Food, Joy or Marketing
+- **labels** inside a wallet, such as Groceries or Eating out
+- **report**, with what is left and what changed. You can also see all of them together.
+
+A wallet is a plan, not a bank account. Your money stays where it is, and you don't need a second card.
+
+**You don't have to sort everything.** Name `family` or `business` anywhere in a message. For bank payments, the app chooses from the description, and you correct it in a tap or two. It remembers your choice for the next time.
+
+Start with the objectives you need today, even if that is only Personal, and add the others later.
 
 ## Who it is for
 
-- **People paid monthly** who wonder where the money went, and pay mostly by bank transfer, card or QR.
-- **Freelancers and small shop owners** who use one bank account for both life and work.
+- **Busy people with more than one role**, who pay for themselves, a home and work in the same day.
+- **Freelancers and small shop owners** who use one bank account for both life and business.
 - **Whoever pays for the home** and wants rent, food and children apart from their own spending.
-- **People who often pay first for friends** and lose track of who paid back.
+- **People who often pay first for friends** and need to know which part was really theirs.
 
 It may not suit you if you:
 
@@ -36,25 +57,22 @@ It may not suit you if you:
 - need bookkeeping or tax reports for a company.
 - expect it to move money. It only reads what you send it, and never asks for a bank password or a login code.
 
-## How it is organised
+## Why the numbers can be trusted
 
-You choose one or more **objectives**, which are the parts of life you plan for:
+Splitting by purpose only helps when the numbers are right.
 
-| Objective | Use it for | Example |
-|---|---|---|
-| **Personal** | Your own income and spending | Lunch, transport, courses, gifts |
-| **Family** | Running a home | Rent, groceries, childcare |
-| **Business** | Work you pay for yourself | Stock, ads, shipping |
-
-Each objective has **wallets**, such as Essentials or Joy, with an amount for the month. Each wallet has **labels**, such as Groceries or Eating out. A wallet is a plan, not a bank account, so your money stays where it is.
-
-For example, `200k ads for business` goes to Business, Marketing, Ads. Your personal budget doesn't change.
-
-Start with Personal only. You can add the others later.
+| In real life | What the app does |
+|---|---|
+| Your bank and Grab both announce one payment | It counts once, or the bot asks |
+| You move money between your own accounts | It isn't spending |
+| A shop refunds you | It comes off that spending, and isn't income |
+| You pay the whole bill and friends pay you back | Only your part counts, and the rest is owed to you |
+| A payment slips by | With Techcombank and MSB, the bot warns when the balance moved without a record |
+| A budget is running out | Telegram tells you when a wallet reaches 80% of its limit |
 
 ## Start using it
 
-1. **Create an account** in [the app](https://smart-spending-ten.vercel.app) and follow the short setup. The suggested wallets are fine to begin with.
+1. **Create an account** in [the app](https://smart-spending-ten.vercel.app) and choose your objectives in the short setup. The suggested wallets are fine to begin with.
 2. **Log one thing.** Type `45k lunch`. This works on any phone.
 3. **Connect Telegram** with the bell on the Money out screen, to log by message and get reminders.
 4. **Log bank payments by themselves** (iPhone with iOS 27 or later). Send `/auto` to the bot and follow its steps in the Shortcuts app.
