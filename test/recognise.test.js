@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moneyList, readPayment } from '../public/js/shared/payments.js';
+import { moneyList, readPayment, toCheck } from '../public/js/shared/payments.js';
 import { looksMonthly, monthlyFor, nextDue, notArrived, priceChange } from '../public/js/shared/recurring.js';
-import { readCash, unloggedCash } from '../public/js/shared/cash.js';
+import { paidInCash, readCash, unloggedCash } from '../public/js/shared/cash.js';
 
 const tcb = (note) =>
   readPayment({
@@ -83,18 +83,75 @@ test('the cash check finds what was not logged', () => {
     null,
     null,
   ]);
-  const since = {
-    spendings: [
-      { id: 'a', amount: 20000, owed: 30000 },
-      { id: 'card', amount: 90000 },
-    ],
-    withdrawals: [{ amount: 500000 }],
-    paidBack: [{ amount: 30000 }],
-    recorded: new Set(['card']),
+  assert.equal(unloggedCash({ amount: 580000, counted: true }, 400000), 180000);
+  assert.equal(unloggedCash({ amount: 580000, counted: true }, 900000), 0);
+  assert.equal(unloggedCash({ amount: 580000, counted: false }, 400000), 0);
+  assert.equal(unloggedCash(null, 400000), 0);
+  assert.deepEqual(
+    ['banh mi', 'grab, thanh toán bằng momo', 'quẹt thẻ', 'chuyển khoản tiền nhà', 'thẻ cào'].map(paidInCash),
+    [true, false, false, false, true],
+  );
+});
+
+test('money that came back is read as a refund or as cashback', () => {
+  const back = (note) => {
+    const r = readPayment({
+      app: 'Techcombank',
+      title: '+ VND 11,000',
+      text: `Tài khoản: 19000000001234\nSố dư: VND 900,000\n${note}`,
+    });
+    return [r.kind, r.returned, r.cash];
   };
-  assert.equal(unloggedCash({ ...since, last: { amount: 100000 }, now: 400000 }), 180000);
-  assert.equal(unloggedCash({ ...since, last: { amount: 100000 }, now: 900000 }), 0);
-  assert.equal(unloggedCash({ ...since, last: null, now: 400000 }), 0);
+  assert.deepEqual(back('HOAN TRA GD THANH TOAN QUA MOCA SO THE 1'), ['in', 'refund', false]);
+  assert.deepEqual(back('HOAN TIEN DON HANG DA HUY'), ['in', 'refund', false]);
+  assert.deepEqual(back('SHOPBACK VIETNAM hoan tien theo yeu cau'), ['in', 'cashback', false]);
+  assert.deepEqual(back('NGUYEN VAN A chuyen tien'), ['in', null, false]);
+  assert.deepEqual(back('NOP TIEN MAT TAI CDM'), ['in', null, true]);
+  const app = (name, text) => {
+    const r = readPayment({ app: name, title: '', text });
+    return [r.kind, r.amount, r.returned];
+  };
+  assert.deepEqual(app('Grab', 'Hoàn tiền 11.000đ thành công'), ['in', 11000, 'refund']);
+  assert.deepEqual(app('Shopee', 'Đơn đã hủy. Shopee đã hoàn 50.000đ vào ví'), ['in', 50000, 'refund']);
+  assert.deepEqual(app('TikTok', 'Refund issued: 50.000đ'), ['in', 50000, 'refund']);
+  assert.equal(app('Shopee', 'Hoàn tiền đến 50.000đ khi mua hôm nay, ưu đãi có hạn')[0], 'ignore');
+});
+
+test('a refund comes off its spending, and is never income', () => {
+  const at = '2026-12-27T05:00:00Z';
+  const base = { app: 'techcombank', created_at: at, placed_at: at, gap: 0, twin: null, spending: null };
+  const ride = {
+    id: 'r',
+    amount: 6000,
+    owed: 0,
+    refunded: 5000,
+    spent_on: '2026-12-27',
+    note: 'Grab',
+    shop: '',
+    label_id: 't',
+    created_at: at,
+  };
+  const back = { ...base, state: 'in', incoming: true, returned: 'refund', settled: true };
+  const list = moneyList(
+    [
+      { ...base, id: 'r', state: 'saved', amount: 11000, spending: ride },
+      { ...back, id: 'a', amount: 5000, refunded: 5000, refund_for: 'Grab' },
+      { ...back, id: 'b', app: 'grab', state: 'same', twin: 'a', amount: 5000 },
+      { ...back, id: 'c', amount: 31000, settled: false },
+      { ...back, id: 'd', amount: 90000, returned: 'cashback' },
+    ],
+    [ride],
+    () => '2026-12-27',
+  );
+  assert.deepEqual([list.in, list.out, list.rows.length], [0, 6000, 4]);
+  const row = (id) => list.rows.find((r) => r.id === id);
+  assert.deepEqual([row('r').status, row('r').check], ['5.000đ of 11.000đ refunded', false]);
+  assert.deepEqual([row('a').status, row('a').apps], ['Refund for Grab', ['Techcombank', 'Grab']]);
+  assert.equal(row('d').status, 'Cashback, not counted');
+  assert.deepEqual(
+    toCheck(list.rows).map((r) => r.id),
+    ['c'],
+  );
 });
 
 test('only the own share counts, and what friends pay back is not income', () => {

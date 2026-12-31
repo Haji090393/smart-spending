@@ -7,6 +7,7 @@ import { budgetAt, budgetRow, scopeOf, scopes } from '../../../public/js/shared/
 import { ask, db, type Label, mine, notified, owner, planOf, vietnamDay } from './database.ts';
 import { monthlyButtons } from './monthly.ts';
 import { paybackButtons } from './paybacks.ts';
+import { refundButtons } from './refunds.ts';
 import { listToCheck, reviewButtons } from './review.ts';
 import { labelButtons, redraw, scopeWith } from './saved.ts';
 import { APP, idFrom, telegram } from './telegram.ts';
@@ -202,6 +203,7 @@ const BUTTONS: Record<string, (tap: Tap) => Promise<unknown>> = {
   move,
   set,
   ...paybackButtons,
+  ...refundButtons,
   ...reviewButtons,
   ...monthlyButtons,
 };

@@ -62,18 +62,16 @@ export const payBack = (spending, payment = null) =>
   ask(client.rpc('pay_back', { p_spending: spending, p_payment: payment }));
 export const paybacksOf = (payment) => ask(client.from('paybacks').select('id').eq('payment_id', payment));
 export const undoPayBack = (id) => ask(client.rpc('undo_pay_back', { p_id: id }));
+// Money that a shop gave back comes off a spending. Without one it is only not
+// income. returned is 'refund', 'cashback' or null for real money in.
+export const refundSpending = (spending, payment) =>
+  ask(client.rpc('refund_spending', { p_spending: spending, p_payment: payment }));
+export const markReturned = (payment, returned) =>
+  ask(client.rpc('mark_returned', { p_id: payment, p_as: returned }));
 export const setOwed = (id, owed) => ask(client.rpc('set_owed', { p_id: id, p_owed: owed }));
 
-// The newest count of the person's cash.
-export const lastCash = () =>
-  ask(
-    client
-      .from('cash_counts')
-      .select('amount,created_at')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-  );
+// How much cash there should be now, from the last count on.
+export const cashNow = () => ask(client.from('cash_now').select('amount,since,counted').maybeSingle());
 
 // The latest choices, used to suggest a label. A guess is not a choice.
 export const recentChoices = () =>

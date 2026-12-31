@@ -4,6 +4,7 @@ import { formatDay } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
 import { balancesOf } from '../shared/payments.js';
 import { sum } from '../shared/report.js';
+import { cashSheet } from '../sheets/cash.js';
 import { debtSheet } from '../sheets/debt.js';
 import { movementSheet } from '../sheets/movement.js';
 import { big, h, ruled, section, tile } from '../ui/ui.js';
@@ -20,13 +21,9 @@ export function moneyInView() {
     ruled({
       lead: tile('down'),
       name: r.name,
-      right: `${sign}${formatMoney(r.amount + (r.back ?? 0))}`,
+      right: `${sign}${formatMoney(r.full ?? r.amount)}`,
       state: r.check ? 'over' : '',
-      sub: [
-        r.type === 'in' && r.name !== r.apps[0] && r.apps[0],
-        time(r.at),
-        (r.check || r.back > 0) && r.status,
-      ]
+      sub: [r.status, r.type === 'in' && r.name !== r.apps[0] && r.apps[0], time(r.at)]
         .filter(Boolean)
         .join(', '),
       onclick: r.movement ? () => movementSheet(r) : undefined,
@@ -57,16 +54,20 @@ export function moneyInView() {
                 lead: tile('coin'),
                 name: 'Cash',
                 right: formatMoney(cash.amount),
-                sub: `${dayName(dayOf(cash.created_at))}, as you counted`,
+                sub: cash.counted
+                  ? `Counted ${formatDay(dayOf(cash.since))}, then followed`
+                  : 'An estimate. Tap to count it',
+                onclick: cashSheet,
               }),
           ),
           h(
             'p',
             { class: 'hint' },
-            'From the last notification of each bank account, and your last cash count.',
+            'From the last notification of each bank account, and your cash. Money in e-wallets is not included.',
           ),
         ]
       : h('p', { class: 'empty' }, 'Your balance shows here after the next notification from your bank.'),
+    !cash && h('button', { type: 'button', class: 'link', onclick: cashSheet }, 'Add the cash you have'),
     debts.length > 0 && [
       section('Owed to you', formatMoney(debts.reduce((all, d) => all + d.remaining, 0))),
       h(
@@ -104,9 +105,7 @@ export function moneyInView() {
             lead: tile('swap'),
             name: r.name,
             right: formatMoney(r.amount),
-            sub: [dayName(r.day), time(r.at), r.name === 'Cash withdrawal' && r.status]
-              .filter(Boolean)
-              .join(', '),
+            sub: [dayName(r.day), time(r.at), r.cash && r.status].filter(Boolean).join(', '),
             onclick: () => movementSheet(r),
           }),
         ),

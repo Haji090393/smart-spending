@@ -8,6 +8,7 @@ import { scopeOf } from '../../../public/js/shared/plan.js';
 import { notArrived } from '../../../public/js/shared/recurring.js';
 import { saveOnce, type Tap } from './buttons.ts';
 import { ask, db, debts, mine, moneySince, planOf, vietnamDay } from './database.ts';
+import { refundAnswers } from './refunds.ts';
 import { labelButtons, redraw, scopeWith } from './saved.ts';
 import { idFrom, say } from './telegram.ts';
 
@@ -22,6 +23,7 @@ const open = async (user: string, today: string) => {
 // The buttons that settle one row.
 function answers(r: any, data: any) {
   const s = r.spending;
+  if (r.type === 'in') return refundAnswers(r.movement);
   const right = { text: 'It’s right', callback_data: `right:${s?.id}` };
   if (!s && r.id.startsWith('gap-')) {
     const id = r.id.slice(4);
@@ -55,7 +57,7 @@ export async function listToCheck(chat: number, user: string) {
     const label = data.labels.find((l: any) => l.id === r.spending?.label_id)?.name;
     await say(
       chat,
-      `${formatMoney(r.amount)} · ${r.name || 'No note'}, ${formatDay(r.day, { day: 'numeric', month: 'short' })}\n${r.todo}${label && !r.check ? ` ${label}` : ''}`,
+      `${formatMoney(r.full ?? r.amount)} · ${r.name || 'No note'}, ${formatDay(r.day, { day: 'numeric', month: 'short' })}\n${r.todo}${label && !r.check ? ` ${label}` : ''}`,
       answers(r, data),
     );
   }
@@ -100,6 +102,7 @@ async function cash({ chat, user, message_id, id, edit }: Tap) {
     objective_id: scopeOf(data).objective.id,
     spent_on: vietnamDay(new Date(count.created_at)),
     source: 'quick',
+    cash: false, // it was gone before the count, so it is not taken off again
   });
   return redraw(chat, user, message_id, spending, data);
 }
@@ -108,24 +111,7 @@ export const reviewButtons = { right, nogap, cash };
 
 // "cash 200k" says how much cash there is now.
 export async function countCash(chat: number, user: string, now: number, messageId: number) {
-  const [last] = await ask(mine('cash_counts', user).order('created_at', { ascending: false }).limit(1));
-  let unlogged = 0;
-  if (last) {
-    const since = (table: string) => mine(table, user).gt('created_at', last.created_at).limit(1000);
-    const [spendings, movements, paidBack] = await Promise.all([
-      ask(since('spendings')),
-      ask(since('movements')),
-      ask(since('paybacks').is('payment_id', null)),
-    ]);
-    unlogged = unloggedCash({
-      last,
-      now,
-      spendings,
-      withdrawals: movements.filter((m: any) => m.cash && m.state === 'transfer'),
-      paidBack,
-      recorded: new Set(movements.flatMap((m: any) => [m.spending?.id, m.gap_spending])),
-    });
-  }
+  const unlogged = unloggedCash(await ask(mine('cash_now', user).maybeSingle()), now);
   // The id comes from the message, so a message sent twice is counted once.
   const id = await idFrom(`cash:${chat}:${messageId}`);
   const { error } = await db.from('cash_counts').insert({ id, user_id: user, amount: now, unlogged });
@@ -146,7 +132,7 @@ export async function nightMessage(user: string, today: string) {
     open(user, today),
     ask(mine('monthly_payments', user).eq('active', true)),
     sunday ? debts(user) : [],
-    sunday ? ask(mine('cash_counts', user).order('created_at', { ascending: false }).limit(1)) : [],
+    sunday ? ask(mine('cash_now', user)) : [],
   ]);
   const parts: string[] = [];
   if (rows.length) parts.push(`🔎 ${rows.length} to check, so that your numbers are right.`);
@@ -160,9 +146,9 @@ export async function nightMessage(user: string, today: string) {
     parts.push(`🤝 Owed to you: ${formatMoney(total)}\n${lines.join('\n')}\nSend /owed to change one.`);
   }
   if (sunday) {
-    const last = counts[0];
+    const should = counts[0];
     parts.push(
-      `💵 Weekly cash check: how much cash do you have now?${last ? ` Last time it was ${formatMoney(last.amount)}.` : ''} Send it like “cash 200k”, or “cash 0”.`,
+      `💵 Weekly cash check: how much cash do you have now?${should ? ` There should be ${formatMoney(should.amount)}.` : ''} Send it like “cash 200k”, or “cash 0”.`,
     );
   }
   const buttons = rows.length ? [[{ text: 'Check them now', callback_data: 'check' }]] : undefined;

@@ -84,14 +84,16 @@ async function unback({ user, id, edit }: Tap) {
 async function owe({ chat, user, message_id, id, edit }: Tap) {
   const [row] = await ask(mine('spendings', user).eq('id', id));
   if (!row) return edit(GONE);
+  // A refund is nobody's share.
+  const total = row.amount + row.owed;
   const share = (n: number, text: string) => ({
-    text: `${text}${n > 1 ? `, ${formatMoney(Math.round(paidOf(row) / n))}` : ''}`,
+    text: `${text}${n > 1 ? `, ${formatMoney(Math.round(total / n))}` : ''}`,
     callback_data: `share:${id}:${n}`,
   });
   return telegram('editMessageText', {
     chat_id: chat,
     message_id,
-    text: `${formatMoney(paidOf(row))}${row.note ? ` · ${row.note}` : ''}\nWhat is your own share? For another amount, open this spending in the app.`,
+    text: `${formatMoney(total)}${row.note ? ` · ${row.note}` : ''}\nWhat is your own share? For another amount, open this spending in the app.`,
     reply_markup: {
       inline_keyboard: [
         [share(2, 'Half')],
@@ -107,7 +109,7 @@ async function owe({ chat, user, message_id, id, edit }: Tap) {
 async function share({ chat, user, message_id, id, short, edit }: Tap) {
   const [row] = await ask(mine('spendings', user).eq('id', id));
   if (!row) return edit(GONE);
-  const total = paidOf(row);
+  const total = row.amount + row.owed;
   const own = short === '0' ? 0 : Math.round(total / Number(short));
   if (!Number.isInteger(own)) return undefined;
   const done = await ask(db.rpc('set_owed', { p_id: id, p_owed: total - own, p_user: user }));

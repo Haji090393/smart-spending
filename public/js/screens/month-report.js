@@ -41,7 +41,7 @@ export function monthView(all) {
   const showLeft = () => leftOverSheet({ x, parts, month, without });
   return [
     monthBar(month),
-    balance ? balanceCard(accounts, total) : resultCard(x, month, showLeft),
+    balance ? balanceCard(accounts, total, state.cash) : resultCard(x, month, showLeft),
     figures(x, month, balance, showLeft),
     without.length > 0 &&
       x.planned !== null &&
@@ -75,7 +75,7 @@ function monthBar(month) {
 
 // ---------- The three numbers ----------
 
-function balanceCard(accounts, total) {
+function balanceCard(accounts, total, cash) {
   const newest = accounts
     .map((a) => a.at)
     .sort()
@@ -85,9 +85,9 @@ function balanceCard(accounts, total) {
     'section',
     { class: 'hero' },
     h('p', { class: 'lead' }, 'You have'),
-    big(formatMoney(total)),
+    big(formatMoney(total + (cash?.amount ?? 0))),
     soft(
-      `In ${accounts.length === 1 ? 'your bank account' : `${accounts.length} bank accounts`}, ${day === 'Today' ? 'today' : day === 'Yesterday' ? 'yesterday' : day} at ${time(newest)}`,
+      `In ${accounts.length === 1 ? 'your bank account' : `${accounts.length} bank accounts`}${cash ? ' and cash' : ''}, ${day === 'Today' ? 'today' : day === 'Yesterday' ? 'yesterday' : day} at ${time(newest)}`,
     ),
   );
 }

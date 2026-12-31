@@ -2,7 +2,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { weekMessage } from '../../../public/js/shared/alerts.js';
 import { addDays } from '../../../public/js/shared/dates.js';
-import { readCash } from '../../../public/js/shared/cash.js';
+import { paidInCash, readCash } from '../../../public/js/shared/cash.js';
 import { formatMoney, parseQuick } from '../../../public/js/shared/money.js';
 import { appOf } from '../../../public/js/shared/payments.js';
 import { givenFor, placeFor } from '../../../public/js/shared/placing.js';
@@ -90,6 +90,8 @@ async function log(chat: number, user: string, messageId: number, text: string) 
     given: givenFor(quick.note, scope, label_id),
     spent_on: today,
     source: 'quick',
+    // Money set aside goes to a bank more often than into a drawer.
+    cash: paidInCash(quick.note) && !scope.setAside([{ label_id, objective_id: scope.objective.id }]).length,
   };
   const { error } = await db.from('spendings').insert(row);
   if (error?.code === '23505') return undefined;
@@ -185,7 +187,7 @@ async function listMoney(chat: number, user: string) {
     if (r.day !== day) lines.push('', `${r.day.slice(8)}/${r.day.slice(5, 7)}`);
     day = r.day;
     lines.push(
-      `${r.check ? '⚠️ ' : ''}${{ in: '+', out: '−', transfer: '↔️ ' }[r.type as string]}${formatMoney(r.amount)} · ${(r.name || 'No note').slice(0, 40)}${r.status ? ` (${r.status})` : ''}`,
+      `${r.check ? '⚠️ ' : ''}${{ in: '+', out: '−', transfer: '↔️ ' }[r.type as string]}${formatMoney(r.full ?? r.amount)} · ${(r.name || 'No note').slice(0, 40)}${r.status ? ` (${r.status})` : ''}`,
     );
   }
   if (list.rows.length > 40) lines.push('', `${list.rows.length - 40} more.`);

@@ -1,5 +1,14 @@
 # Changelog
 
+## Refunds and cash (31 December 2026)
+
+- A refund comes off the spending it belongs to, in full or in part, and is not money in. When the bank says it is a refund and the amount matches one spending of the last 60 days, it is linked by itself, with Undo. Otherwise Telegram and To check ask which spending it was for.
+- A ride that Grab charges, refunds and charges again counts once, at the last price. A refund told by both an app and the bank counts once.
+- Cashback, such as from ShopBack, is listed but is not money in. One tap changes that.
+- Cash follows what is taken out, put into the bank, paid back and spent, from the last count on. It can be counted in Money in as well as with `cash 200k`. Spending that names an e-wallet, a card or a transfer is not taken off the cash, and "Paid in cash" changes it.
+- "You have" is the same in Money in and Report, and includes the cash.
+- Needs migration `0011_refunds_and_cash`, then the bot, then the website. The migration also corrects the refunds, cashback and withdrawals that are there already.
+
 ## Faster to open, and less to read (28 December 2026)
 
 - The app's own files are kept on the phone, so it opens without asking the server for them, also without a connection. A new version is fetched in the background and used the next time the app is opened or shown again. Spending is never kept this way.

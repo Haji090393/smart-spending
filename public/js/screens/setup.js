@@ -2,6 +2,7 @@
 // another objective, or change one that exists.
 import * as db from '../data/db.js';
 import { app, loadLists, refresh, scope, state, suggest } from '../data/state.js';
+import { paidInCash } from '../shared/cash.js';
 import { addMonths, formatDay, today } from '../shared/dates.js';
 import { formatMoney, parseAmount, parseQuick } from '../shared/money.js';
 import { givenFor } from '../shared/placing.js';
@@ -644,6 +645,7 @@ function first(d) {
             objective_id: d.id,
             spent_on: today(),
             source: 'quick',
+            cash: paidInCash(quick.note),
           },
         ]);
         await loadLists();
