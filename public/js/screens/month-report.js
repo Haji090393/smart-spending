@@ -36,12 +36,12 @@ export function monthView(all) {
   const without = parts.filter((p) => p.x.planned === null).map((p) => p.scope.name);
   // The balance is of today, and of all the money, so it has no place in
   // another month or beside a single objective.
-  const { accounts, total } = balancesOf(state.balances);
+  const { accounts, total } = balancesOf(state.balances, state.cash);
   const balance = x.running && accounts.length > 0 && shown.length === every.length;
   const showLeft = () => leftOverSheet({ x, parts, month, without });
   return [
     monthBar(month),
-    balance ? balanceCard(accounts, total) : resultCard(x, month, showLeft),
+    balance ? balanceCard(accounts, total, state.cash) : resultCard(x, month, showLeft),
     figures(x, month, balance, showLeft),
     without.length > 0 &&
       x.planned !== null &&
@@ -75,7 +75,7 @@ function monthBar(month) {
 
 // ---------- The three numbers ----------
 
-function balanceCard(accounts, total) {
+function balanceCard(accounts, total, cash) {
   const newest = accounts
     .map((a) => a.at)
     .sort()
@@ -87,7 +87,7 @@ function balanceCard(accounts, total) {
     h('p', { class: 'lead' }, 'You have'),
     big(formatMoney(total)),
     soft(
-      `In ${accounts.length === 1 ? 'your bank account' : `${accounts.length} bank accounts`}, ${day === 'Today' ? 'today' : day === 'Yesterday' ? 'yesterday' : day} at ${time(newest)}`,
+      `In ${accounts.length === 1 ? 'one account' : `${accounts.length} accounts`}${cash?.counted ? ' and cash' : ''}, ${day === 'Today' ? 'today' : day === 'Yesterday' ? 'yesterday' : day} at ${time(newest)}`,
     ),
   );
 }

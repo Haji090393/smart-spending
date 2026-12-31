@@ -175,6 +175,8 @@ function reviewSheet(title, file, result, next) {
       {},
       async (f) => {
         const common = { objective_id: objective, spent_on: f.day.value, source: 'image' };
+        // A screenshot of a payment was not paid in cash.
+        if (result.kind !== 'receipt') common.cash = false;
         const shop = f.shop?.value.trim() ?? '';
         const note = f.note?.value.trim() ?? '';
         let rows;

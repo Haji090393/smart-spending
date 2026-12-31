@@ -53,7 +53,7 @@ function giveButton(data: any, row: any) {
 
 // "600.000đ · dinner", with the own share when friends pay a part.
 const amountLine = (row: any) =>
-  `${formatMoney(paidOf(row))}${row.note ? ` · ${row.note}` : ''}${row.owed ? `\nYour share: ${formatMoney(row.amount)}. Friends pay back ${formatMoney(row.owed)}.` : ''}`;
+  `${formatMoney(paidOf(row))}${row.note ? ` · ${row.note}` : ''}${row.owed ? `\nYour share: ${formatMoney(row.amount)}. Friends pay back ${formatMoney(row.owed)}.` : ''}${row.refunded ? `\nRefunded: ${formatMoney(row.refunded)}. Left: ${formatMoney(row.amount + row.owed)}.` : ''}`;
 
 const savedButtons = (data: any, row: any, bank = false) => [
   [

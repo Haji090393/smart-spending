@@ -1,6 +1,6 @@
-// The weekly cash check. Shared by the app and the Telegram bot.
+// Cash: how much there is, and what is paid with it. Shared by the app and the
+// Telegram bot. The view cash_now in the database keeps the sum.
 import { parseAmount, plain } from './money.js';
-import { paidOf } from './payments.js';
 
 // "cash 200k" says how much cash there is now. Returns null for other texts.
 export function readCash(text) {
@@ -9,19 +9,12 @@ export function readCash(text) {
   return /^0(k|d)?$/.test(said) ? 0 : parseAmount(said);
 }
 
-// How much cash went out without being logged since the last count. spendings,
-// withdrawals and paidBack (by friends, in cash) are those since that count.
-// A spending with a bank record was not paid in cash.
-export function unloggedCash({ last, now, spendings, withdrawals, paidBack, recorded }) {
-  if (!last) return 0;
-  const sum = (list, of) => list.reduce((total, x) => total + of(x), 0);
-  const expected =
-    last.amount +
-    sum(withdrawals, (w) => w.amount) +
-    sum(paidBack, (b) => b.amount) -
-    sum(
-      spendings.filter((s) => !recorded.has(s.id)),
-      paidOf,
-    );
-  return Math.max(0, expected - now);
-}
+// Whether a spending logged by hand was paid in cash, unless it names an
+// e-wallet, a card or a bank transfer.
+const NOT_CASH =
+  /\b(momo|zalo ?pay|shopee ?pay|vn ?pay|apple pay|chuyen khoan|ck|qr|card|visa|mastercard|the (tin dung|ngan hang|visa)|quet the)\b/;
+export const paidInCash = (text) => !NOT_CASH.test(plain(text));
+
+// What went out unlogged: there should be more cash than was counted. Before
+// the first count there is nothing to compare with.
+export const unloggedCash = (expected, now) => (expected?.counted ? Math.max(0, expected.amount - now) : 0);

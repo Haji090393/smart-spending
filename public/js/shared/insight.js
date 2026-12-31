@@ -84,7 +84,7 @@ export function categoryChanges(scope, rows, month, today) {
   const current = part(month);
   const before = past.flatMap(part);
   const stats = (list, id, months) => {
-    const mine = list.filter((r) => r.label_id === id);
+    const mine = list.filter((r) => r.label_id === id && r.amount > 0);
     return { amount: Math.round(sum(mine) / months), times: mine.length / months };
   };
   const all = [...new Set([...current, ...before].map((r) => r.label_id))].map((id) => {

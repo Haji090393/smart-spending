@@ -43,8 +43,12 @@ const UNSIGNED = new RegExp(MONEY, 'gu');
 const toNumber = (text) => Number(text.replace(/[.,]/g, ''));
 
 const CODE = /\botp\b|ma xac (thuc|nhan)|mat khau|verification code|passcode|security code/;
+// Money that came back, in the shop's own words or in the bank's description.
+const RETURNED = /\bhoan (tra|tien|lai)\b|\brefund|\breversal\b/;
+const CASHBACK = /\bshopback\b|\bcash ?back\b/;
 const NOT_CHARGED = /on hold|tam giu|khong thanh cong|that bai|payment failed|declined|da (bi )?huy/;
-const REFUND = /(has been|was|been) refunded|da (duoc )?hoan (tien|lai)|refund (of|successful)/;
+const REFUND =
+  /(has been|was|been) refunded|da (duoc )?hoan (tien|tra|lai|\d)|refund (of|successful|issued|completed)|hoan (tien|tra)[^\n]{0,40}thanh cong/;
 const PROMOTION =
   /uu dai|khuyen mai|giam (gia|ngay|den|toi)|voucher|promo|discount|\boff\b|cashback|tang ngay|chi tu/;
 const CHARGED =
@@ -53,6 +57,7 @@ const RECEIVED = /ghi co|nhan duoc|credited|\breceived\b/;
 const TOP_UP = /nap (tien )?(vao )?(vi|momo|zalopay|shopeepay)|cash ?in|top ?up/;
 const FOOD = { grab: 'GrabFood', be: 'beFood', shopee: 'ShopeeFood' };
 const WITHDRAWN = /\brut tien\b|\batm (wdl|withdrawal)\b|cash withdrawal/;
+const DEPOSITED = /\bnop tien mat\b|\bnop tien (tai|qua) (atm|cdm)\b|\bcdm\b|cash deposit/;
 
 export const appOf = (text) => {
   const words = plain(text);
@@ -113,7 +118,8 @@ export function showNotification({ title, subtitle, text }) {
 // Returns { kind, app, amount, note, names, topUp, cash }. kind is 'out' (money
 // spent), 'in' (money received), 'unsure' (looks like a payment, but can't be
 // read) or 'ignore'. names lists the apps that the text says were paid. cash
-// is true for money taken out as cash. A bank also gives its balance and account.
+// is true for money taken out as cash, or put in. returned is 'refund' or
+// 'cashback' for money that came back. A bank also gives its balance and account.
 export function readPayment({ app: source, title, subtitle, text }) {
   const app = appOf(source);
   const lines = [title, subtitle, text]
@@ -134,12 +140,15 @@ export function readPayment({ app: source, title, subtitle, text }) {
     names: named.map((a) => a.key),
     topUp: false,
     cash: false,
+    returned: null,
     ...(app.bank && bankState(words)),
   };
   const signed = words.match(SIGNED);
   // A bank that writes the new balance did move the money, whatever the
   // description says, such as a refund for a cancelled order.
-  if (CODE.test(words) || (NOT_CHARGED.test(words) && !(signed && result.balance != null))) return result;
+  // A shop that already gave the money back says so beside the cancelled order.
+  const moved = (signed && result.balance != null) || (!app.bank && REFUND.test(words));
+  if (CODE.test(words) || (NOT_CHARGED.test(words) && !moved)) return result;
 
   const amounts = [...words.matchAll(UNSIGNED)]
     .filter((m) => !/(so du|\bsd|balance)[^\n]{0,12}$/.test(words.slice(0, m.index)))
@@ -154,7 +163,19 @@ export function readPayment({ app: source, title, subtitle, text }) {
   else return { ...result, kind: KNOWN_FORMAT.has(app.key) ? 'ignore' : 'unsure' };
 
   result.amount = amount;
-  if (result.kind === 'in') return { ...result, note: description(lines) };
+  if (result.kind === 'in') {
+    const note = description(lines);
+    // Only a bank's description says what it was. Its other lines don't.
+    const said = app.bank ? plain(note) : words;
+    result.cash = DEPOSITED.test(said);
+    if (!result.cash)
+      result.returned = CASHBACK.test(said)
+        ? 'cashback'
+        : RETURNED.test(said) || (!app.bank && REFUND.test(said))
+          ? 'refund'
+          : null;
+    return { ...result, note: result.cash ? 'Cash deposit' : note };
+  }
   const food = words.match(/\b(grab|be|shopee) ?food\b/);
   if (food && !app.bank) result.note = FOOD[food[1]];
   else if (['grab', 'be', 'greensm'].includes(app.key))
@@ -172,9 +193,9 @@ export function readPayment({ app: source, title, subtitle, text }) {
   return result;
 }
 
-// What was paid. amount is only the person's own share, and owed is the part
-// that friends pay back.
-export const paidOf = (spending) => spending.amount + (spending.owed ?? 0);
+// What was paid. amount is only the person's own share, owed is the part that
+// friends pay back, and refunded what the shop gave back.
+export const paidOf = (spending) => spending.amount + (spending.owed ?? 0) + (spending.refunded ?? 0);
 
 // Money in and out, newest first. movements come from the database view of that
 // name. spendings adds what was logged by hand, and what notifications saved.
@@ -232,8 +253,9 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
         ...row,
         type: 'transfer',
         amount: m.amount,
-        name: 'Cash withdrawal',
-        status: 'Now in your pocket',
+        cash: true,
+        name: m.incoming ? 'Cash deposit' : 'Cash withdrawal',
+        status: m.incoming ? 'From your pocket' : 'Now in your pocket',
       });
       continue;
     }
@@ -257,17 +279,41 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
       continue;
     }
     if (m.incoming) {
-      // What friends pay back is not income.
+      // The shop's app and the bank told the same refund.
+      if (m.state === 'same') {
+        const first = byId.get(m.twin);
+        if (first && !first.apps.includes(app)) first.apps.push(app);
+        continue;
+      }
+      // What friends pay back is not income, and neither is money that a shop
+      // gives back.
       const back = m.paid_back ?? 0;
-      rows.push({
+      const refunded = m.refunded ?? 0;
+      const ask = m.returned === 'refund' && !m.settled;
+      const full = {
         ...row,
         type: 'in',
-        amount: m.amount - back,
+        amount: m.amount - back - refunded,
+        full: m.amount,
         back,
+        refunded,
+        returned: m.returned ?? null,
         name: m.note || app,
-        counted: m.amount > back,
-        status: back ? `${formatMoney(back)} paid back for ${m.paid_for || 'a bill'}` : '',
-      });
+        counted: !m.returned && m.amount > back + refunded,
+        check: ask,
+        status: [
+          back > 0 && `${formatMoney(back)} paid back for ${m.paid_for || 'a bill'}`,
+          refunded > 0 && `Refund for ${m.refund_for || 'a spending'}`,
+          ask && 'Refund for which spending?',
+          !ask &&
+            !refunded &&
+            { refund: 'Refund, not counted', cashback: 'Cashback, not counted' }[m.returned],
+        ]
+          .filter(Boolean)
+          .join(', '),
+      };
+      rows.push(full);
+      byId.set(m.id, full);
       continue;
     }
     // Two apps announced the same payment, so it is listed once.
@@ -350,7 +396,13 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
   for (const r of rows) {
     const s = r.spending;
     if (s && isAside(s)) Object.assign(r, { counted: false, aside: true, status: r.status || 'Set aside' });
-    if (s?.owed && !r.status) r.status = `Your share of ${formatMoney(paidOf(s))}`;
+    if (s && !r.status)
+      r.status = [
+        s.owed > 0 && `Your share of ${formatMoney(paidOf(s))}`,
+        s.refunded > 0 && `${formatMoney(s.refunded)} of ${formatMoney(paidOf(s))} refunded`,
+      ]
+        .filter(Boolean)
+        .join(', ');
     // Nothing is left to look at once the person said it is right.
     if (s?.checked) r.check = false;
     r.todo = r.check
@@ -368,20 +420,25 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
   return { rows, in: total('in'), out: total('out') };
 }
 
-// The newest balance of each bank account, and what they add up to.
-// The spending and the gaps that still need the person.
-export const toCheck = (rows) => rows.filter((r) => r.todo && r.type !== 'in');
+// The spending, the gaps and the refunds that still need the person.
+export const toCheck = (rows) => rows.filter((r) => r.todo && (r.type !== 'in' || r.movement));
 
-export function balancesOf(movements) {
+// The newest balance of each account, and what they add up to with the cash.
+// Cash that was never counted is only a guess, so it is left out.
+export function balancesOf(movements, cash = null) {
   const newest = new Map();
   for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
     if (m.balance !== null && m.balance !== undefined)
-      newest.set(`${m.app} ${m.account}`, {
-        name: `${appOf(m.app).name}${m.account ? ` …${m.account}` : ''}`,
+      newest.set(`${m.name ? 'own' : 'bank'} ${m.app} ${m.account}`, {
+        name: m.name ?? `${appOf(m.app).name}${m.account ? ` …${m.account}` : ''}`,
+        app: m.app,
+        account: m.account ?? null,
+        manual: Boolean(m.name), // it has no notifications
+        entered: Boolean(m.entered), // the person typed this balance
         balance: m.balance,
         at: m.created_at,
       });
   }
   const accounts = [...newest.values()].sort((a, b) => b.balance - a.balance);
-  return { accounts, total: accounts.reduce((sum, a) => sum + a.balance, 0) };
+  return { accounts, total: accounts.reduce((sum, a) => sum + a.balance, cash?.counted ? cash.amount : 0) };
 }

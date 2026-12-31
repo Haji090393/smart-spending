@@ -152,7 +152,7 @@ function outRow(r) {
     h(
       'span',
       { class: 'right' },
-      h('b', { class: `number figure ${r.check ? 'over' : ''}` }, formatMoney(r.amount)),
+      h('b', { class: `number figure ${r.check ? 'over' : ''}` }, formatMoney(r.full ?? r.amount)),
       s && r.apps.length > 0 && matchLine(r),
     ),
   ];

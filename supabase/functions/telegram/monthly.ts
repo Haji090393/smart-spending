@@ -1,7 +1,7 @@
 // Payments that come back every month, such as subscriptions.
 // deno-lint-ignore-file no-explicit-any
 import { addDays } from '../../../public/js/shared/dates.js';
-import { SERVICES, STORES } from '../../../public/js/shared/payments.js';
+import { SERVICES, STORES, paidOf } from '../../../public/js/shared/payments.js';
 import { placeFor } from '../../../public/js/shared/placing.js';
 import { looksMonthly, matchOf, priceChange } from '../../../public/js/shared/recurring.js';
 import { type Tap } from './buttons.ts';
@@ -50,7 +50,7 @@ const remember = (user: string, row: any, name: string, match: string, active = 
       user_id: user,
       name: name.slice(0, 60),
       match: matchOf(match).slice(0, 120),
-      amount: row.amount + row.owed,
+      amount: paidOf(row),
       day: Number(row.spent_on.slice(8)),
       last_on: row.spent_on,
       label_id: row.label_id,

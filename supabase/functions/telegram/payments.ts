@@ -7,6 +7,7 @@ import { placeFor } from '../../../public/js/shared/placing.js';
 import { ask, choices, db, everything, mine, vietnamDay } from './database.ts';
 import { askMonthly, paidAgain } from './monthly.ts';
 import { friendButtons } from './paybacks.ts';
+import { refundAnswers } from './refunds.ts';
 import { confirm, redraw } from './saved.ts';
 import { env, say, sayAgain, sha256, telegram } from './telegram.ts';
 
@@ -200,9 +201,20 @@ async function savePayment(
       p_mentions: read.mentions ?? [],
     }),
   );
-  if (read.cash && ['saved', 'asked'].includes(saved.result)) {
+  if (read.cash && ['saved', 'asked', 'in'].includes(saved.result)) {
     await ask(db.rpc('mark_cash', { p_id: saved.id, p_user: user }));
     saved.result = 'cash';
+  }
+  if (read.returned && saved.result === 'in') {
+    const settled = await ask(
+      db.rpc('settle_returned', {
+        p_id: saved.id,
+        p_user: user,
+        p_as: read.returned,
+        p_names: read.app.bank ? read.names : [read.app.key],
+      }),
+    );
+    Object.assign(saved, settled);
   }
   if (saved.result === 'saved' && row.guessed)
     await ask(db.from('spendings').update({ guessed: true }).eq('id', saved.id).eq('user_id', user));
@@ -255,9 +267,24 @@ async function announce({ user, chat, tell, read, row, all, saved, original }: a
       });
   }
   if (saved.result === 'cash')
-    await tell(`💵 ${amount} taken out as cash. It is not spending until you use it.\n\n${original}`, [
-      [{ text: 'It wasn’t cash', callback_data: `real:${saved.id}` }],
+    await tell(
+      `💵 ${amount} ${read.kind === 'in' ? 'of cash put into the bank. It is not money in.' : 'taken out as cash. It is not spending until you use it.'}\n\n${original}`,
+      [[{ text: 'It wasn’t cash', callback_data: `real:${saved.id}` }]],
+    );
+  if (saved.result === 'refunded')
+    await tell(`↩️ ${amount} refunded, and taken off “${saved.name}”. It is not money in.\n\n${original}`, [
+      [{ text: 'Undo', callback_data: `unrefund:${saved.id}` }],
     ]);
+  if (saved.result === 'cashback')
+    await tell(
+      `🎁 ${amount} of cashback came into ${read.app.name}. It is not counted as money in.\n\n${original}`,
+      [[{ text: 'It is money in', callback_data: `income:${saved.id}` }]],
+    );
+  if (saved.result === 'refund')
+    await tell(
+      `↩️ ${amount} came back to ${read.app.name}. It is not counted as money in. Which spending was it for?\n\n${original}`,
+      refundAnswers(saved.id),
+    );
   const friends = saved.result === 'in' ? await friendButtons(user, saved.id, read.amount) : [];
   if (saved.result === 'in' && !saved.twin)
     await tell(
@@ -266,8 +293,12 @@ async function announce({ user, chat, tell, read, row, all, saved, original }: a
     );
   if (saved.result === 'in' && saved.twin) {
     await tell(
-      `${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund or money you moved between your accounts, remove that spending.${maybe}\n\n${original}`,
-      [[{ text: 'Remove spending', callback_data: `undo:${saved.twin}` }], ...friends, ...own],
+      `${amount} came into ${read.app.name}, the same amount as “${saved.note || 'a spending'}”. If it's a refund, tap Refund for it. If you moved it between your accounts, tap My own transfer.${maybe}\n\n${original}`,
+      [
+        [{ text: 'Refund for it', callback_data: `refund:${saved.id}:${saved.twin.slice(0, 8)}` }],
+        ...friends,
+        ...own,
+      ],
     );
   }
   if (saved.result === 'same')

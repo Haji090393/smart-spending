@@ -13,6 +13,7 @@ import {
 } from '../data/state.js';
 import { matchLine, rowOf } from '../screens/money-list.js';
 import { boughtSupplies, crossedLimits } from '../shared/alerts.js';
+import { paidInCash } from '../shared/cash.js';
 import { today } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
 import { paidOf } from '../shared/payments.js';
@@ -38,6 +39,9 @@ export async function saveSpending(rows, { undo = false } = {}) {
     'spendings',
     rows.map((r) => ({
       ...r,
+      // Money set aside goes to a bank more often than into a drawer.
+      cash:
+        r.cash ?? (paidInCash(`${r.shop ?? ''} ${r.note ?? ''}`) && walletOf(r.label_id)?.kind !== 'save'),
       objective_id: walletOf(r.label_id)?.objective_id ?? r.objective_id ?? scope().objective.id,
     })),
   );
@@ -257,7 +261,20 @@ export function spendingSheet(row, preset) {
     kind.box.addEventListener('click', () => {
       chosen = true;
     });
+  // Only a spending without a bank record can have been paid in cash.
+  const recorded = row && rowOf(row)?.apps.length > 0;
+  let cashChosen = Boolean(row) || Boolean(preset);
+  const cash = h('input', {
+    type: 'checkbox',
+    name: 'cash',
+    checked: row ? row.cash : !preset,
+    onchange: () => {
+      cashChosen = true;
+    },
+  });
   const guess = () => {
+    if (!cashChosen) cash.checked = paidInCash(text());
+    if (!kind) return;
     if (!chosen) kind.guess(suggest(input.form.shop.value) ?? suggest(input.form.note.value) ?? null);
   };
   sheet(
@@ -265,7 +282,11 @@ export function spendingSheet(row, preset) {
     form(
       {},
       async (f) => {
-        const total = needAmount(f.amount.value);
+        // What was refunded stays off the total.
+        const refunded = row?.refunded ?? 0;
+        const total = needAmount(f.amount.value) - refunded;
+        if (total < 0 || (total === 0 && !refunded))
+          throw new Error(`${formatMoney(refunded)} of this was refunded, so it can’t be less.`);
         const owed = kind ? kind.owed(total) : 0;
         const paid = state.debts.find((d) => d.id === row?.id)?.paid ?? 0;
         if (owed < paid) throw new Error(`Friends already paid back ${formatMoney(paid)}.`);
@@ -276,6 +297,7 @@ export function spendingSheet(row, preset) {
           spent_on: f.day.value,
           shop: f.shop.value.trim(),
           note: f.note.value.trim(),
+          cash: cash.checked,
         };
         if (row) {
           // The person looked at it, so it needs no check any more.
@@ -306,6 +328,12 @@ export function spendingSheet(row, preset) {
           matchLine(rowOf(row)),
         ),
       field('Amount', input, hint),
+      row?.refunded > 0 &&
+        h(
+          'p',
+          { class: 'hint' },
+          `${formatMoney(row.refunded)} was refunded, so ${formatMoney(row.amount + row.owed)} is left.`,
+        ),
       kind ? kind.box : field('Label', aside),
       field(
         'Date',
@@ -322,6 +350,7 @@ export function spendingSheet(row, preset) {
         h('input', { name: 'shop', maxLength: 120, value: row?.shop ?? '', oninput: guess }),
       ),
       field('Note', h('input', { name: 'note', maxLength: 500, value: row?.note ?? '', oninput: guess })),
+      h('label', { class: 'check', hidden: recorded }, cash, 'Paid in cash'),
       h(
         'label',
         { class: 'check', hidden: Boolean(row) },

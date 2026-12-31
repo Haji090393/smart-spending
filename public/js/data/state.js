@@ -137,7 +137,7 @@ export async function loadSpending() {
     db.targetTotals(),
     db.balances(),
     db.debts(),
-    db.lastCash(),
+    db.cashNow(),
   ]);
   const [rows, thisMonth, weekRows, thisWeek, review, recentRows] = spendings;
   Object.assign(state, {

@@ -108,7 +108,8 @@ export function weeklyReport({
   const habits = new Map();
   for (const r of current) {
     const name = r.shop || r.note;
-    if (!name) continue;
+    // Nothing was paid in the end, such as after a refund.
+    if (!name || !r.amount) continue;
     const habit = habits.get(plain(name)) ?? { name, times: 0, amount: 0 };
     habit.times += 1;
     habit.amount += r.amount;
