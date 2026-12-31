@@ -28,7 +28,7 @@ export function cashSheet() {
           },
         );
       },
-      state.cash && h('p', { class: 'block' }, `There should be ${formatMoney(state.cash.amount)}.`),
+      state.cash?.counted && h('p', { class: 'block' }, `There should be ${formatMoney(state.cash.amount)}.`),
       field('How much cash do you have now?', input, hint),
       h(
         'p',

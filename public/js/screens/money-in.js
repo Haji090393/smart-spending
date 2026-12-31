@@ -4,6 +4,7 @@ import { formatDay } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
 import { balancesOf } from '../shared/payments.js';
 import { sum } from '../shared/report.js';
+import { balanceSheet } from '../sheets/balance.js';
 import { cashSheet } from '../sheets/cash.js';
 import { debtSheet } from '../sheets/debt.js';
 import { movementSheet } from '../sheets/movement.js';
@@ -12,8 +13,8 @@ import { byDay, dayName, dayOf, monthBar, monthList, time } from './money-list.j
 
 // How much there is, and what came in.
 export function moneyInView() {
-  const { accounts, total } = balancesOf(state.balances);
   const { cash, debts } = state;
+  const { accounts, total } = balancesOf(state.balances, cash);
   const rows = monthList();
   const income = rows.filter((r) => r.type === 'in');
   const moved = rows.filter((r) => r.type === 'transfer');
@@ -32,12 +33,7 @@ export function moneyInView() {
     h('h1', {}, 'Money in'),
     accounts.length || cash
       ? [
-          h(
-            'section',
-            { class: 'hero' },
-            h('p', { class: 'lead' }, 'You have'),
-            big(formatMoney(total + (cash?.amount ?? 0))),
-          ),
+          h('section', { class: 'hero' }, h('p', { class: 'lead' }, 'You have'), big(formatMoney(total))),
           h(
             'ul',
             { class: 'list' },
@@ -46,27 +42,29 @@ export function moneyInView() {
                 lead: tile('coin'),
                 name: a.name,
                 right: formatMoney(a.balance),
-                sub: `${dayName(dayOf(a.at))} at ${time(a.at)}`,
+                sub: `${a.entered ? 'You entered it' : 'Bank notification'}, ${dayName(dayOf(a.at))} at ${time(a.at)}`,
+                onclick: () => balanceSheet(a),
               }),
             ),
             cash &&
               ruled({
                 lead: tile('coin'),
                 name: 'Cash',
-                right: formatMoney(cash.amount),
+                right: cash.counted ? formatMoney(cash.amount) : 'Not counted',
                 sub: cash.counted
                   ? `Counted ${formatDay(dayOf(cash.since))}, then followed`
-                  : 'An estimate. Tap to count it',
+                  : 'Not in the total. Tap to count it',
                 onclick: cashSheet,
               }),
           ),
           h(
             'p',
             { class: 'hint' },
-            'From the last notification of each bank account, and your cash. Money in e-wallets is not included.',
+            'Not the same as in your bank? Tap the account and enter the real balance.',
           ),
         ]
       : h('p', { class: 'empty' }, 'Your balance shows here after the next notification from your bank.'),
+    h('button', { type: 'button', class: 'link', onclick: () => balanceSheet() }, 'Add an account'),
     !cash && h('button', { type: 'button', class: 'link', onclick: cashSheet }, 'Add the cash you have'),
     debts.length > 0 && [
       section('Owed to you', formatMoney(debts.reduce((all, d) => all + d.remaining, 0))),

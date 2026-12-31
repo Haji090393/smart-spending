@@ -36,7 +36,7 @@ export function monthView(all) {
   const without = parts.filter((p) => p.x.planned === null).map((p) => p.scope.name);
   // The balance is of today, and of all the money, so it has no place in
   // another month or beside a single objective.
-  const { accounts, total } = balancesOf(state.balances);
+  const { accounts, total } = balancesOf(state.balances, state.cash);
   const balance = x.running && accounts.length > 0 && shown.length === every.length;
   const showLeft = () => leftOverSheet({ x, parts, month, without });
   return [
@@ -85,9 +85,9 @@ function balanceCard(accounts, total, cash) {
     'section',
     { class: 'hero' },
     h('p', { class: 'lead' }, 'You have'),
-    big(formatMoney(total + (cash?.amount ?? 0))),
+    big(formatMoney(total)),
     soft(
-      `In ${accounts.length === 1 ? 'your bank account' : `${accounts.length} bank accounts`}${cash ? ' and cash' : ''}, ${day === 'Today' ? 'today' : day === 'Yesterday' ? 'yesterday' : day} at ${time(newest)}`,
+      `In ${accounts.length === 1 ? 'one account' : `${accounts.length} accounts`}${cash?.counted ? ' and cash' : ''}, ${day === 'Today' ? 'today' : day === 'Yesterday' ? 'yesterday' : day} at ${time(newest)}`,
     ),
   );
 }

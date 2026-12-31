@@ -51,6 +51,8 @@ export async function movementsBetween(from, to) {
 }
 
 export const balances = () => ask(client.from('balances').select('*'));
+// Removes an account that was entered by hand.
+export const removeAccount = (name) => ask(client.from('balance_entries').delete().eq('name', name));
 // Marks a bank movement as money moved between the person's own accounts.
 export const markTransfer = (id, on) => ask(client.rpc('mark_transfer', { p_id: id, p_on: on }));
 

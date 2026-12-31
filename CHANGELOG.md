@@ -1,5 +1,12 @@
 # Changelog
 
+## Real balances (31 December 2026)
+
+- "You have" no longer includes cash that was never counted.
+- Tap an account in Money in to enter its real balance. It is used until the next notification of that account.
+- Accounts that send no balance, such as an e-wallet, savings or another bank, can be added by hand.
+- Needs migration `0012_real_balances`, then the website. The bot doesn't change.
+
 ## Refunds and cash (31 December 2026)
 
 - A refund comes off the spending it belongs to, in full or in part, and is not money in. When the bank says it is a refund and the amount matches one spending of the last 60 days, it is linked by itself, with Undo. Otherwise Telegram and To check ask which spending it was for.

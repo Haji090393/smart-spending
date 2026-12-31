@@ -443,6 +443,10 @@ group('Cash', {
     await p.say('cash 1tr'); assert.equal(await cash(), '1000000 true'); await p.say('20k tea'); assert.equal(await cash(), '980000 true'); await p.say('cash 900k'); await p.press('Save it as spending'); assert.equal(await cash(), '900000 true');
     sql(`insert into spendings (user_id, amount, note, spent_on) values ('${p.id}', 70000, 'late', '${vietnamDay(new Date(Date.now() - 864e5))}')`); assert.equal(await cash(), '900000 true'); assert.equal((await person().get('cash_now'))[1].length, 0);
   },
+  'A balance entered by hand counts until the next notification, and only for its owner': async (p) => {
+    await p.tcb(-10000, 990000, 'a'); const has = async () => { const [, rows] = await p.get('balances'); return balancesOf(rows).total; }; sql(`insert into balance_entries (user_id, app, account, amount) values ('${p.id}', 'techcombank', '1234', 800000)`); sql(`insert into balance_entries (user_id, name, amount) values ('${p.id}', 'MoMo', 50000)`); assert.equal(await has(), 850000);
+    assert.equal((await person().get('balances'))[1].length, 0); await p.tcb(-10000, 790000, 'b'); assert.equal(await has(), 840000); await wait(GAP_WAIT + 300); assert.match(texts(p.read()), /190\.000đ left Techcombank without a notification/);
+  },
   'Typed first, then the bank tells it: not cash after all': async (p) => { await p.say('cash 500k'); await p.say('45k lunch'); await p.tcb(-45000, 955000, 'QR COM TAM'); await p.press('No'); assert.equal((await p.get('cash_now'))[1][0].amount, 500000); },
 });
 
@@ -470,9 +474,11 @@ group('Refunds and cash in a browser', {
     await page.getByRole('button', { name: /^To check/ }).click(); await page.getByRole('button', { name: /HOAN TIEN AO/ }).click(); await fits(); await shot('refund', '#sheet'); await sheet.getByRole('button', { name: 'The shop refunded it' }).click(); await page.getByText('50.000đ taken off QR AO KHOAC.').waitFor();
     assert.equal(sql(`select amount || '+' || refunded from spendings where user_id = '${p.id}'`), '100000+50000'); await tap('All'); await page.getByText('50.000đ of 150.000đ refunded').waitFor();
     await page.getByRole('button', { name: /QR AO KHOAC/ }).click(); await sheet.getByText('so 100.000đ is left').waitFor(); await fits(); await tap('Save'); await page.getByText('Changes saved.').waitFor(); assert.equal(sql(`select amount || '+' || refunded from spendings where user_id = '${p.id}'`), '100000+50000');
-    await tap('Money in'); assert.equal(await page.locator('main .big').textContent(), '990.000đ'); await page.getByText('Cashback, not counted').waitFor(); await fits(); await shot('returned');
-    await page.getByRole('button', { name: /^Cash 300\.000đ/ }).click(); await sheet.getByRole('textbox').fill('200k'); await fits(); await shot('cash', '#sheet'); await tap('Save'); await page.getByText('You have 200.000đ in cash.').waitFor(); assert.equal(await page.locator('main .big').textContent(), '890.000đ');
-    await tap('Report'); assert.equal(await page.locator('main .big').first().textContent(), '890.000đ'); await fits(); assert.deepEqual(errors, []);
+    await tap('Money in'); assert.equal(await page.locator('main .big').textContent(), '690.000đ'); await page.getByText('Cashback, not counted').waitFor(); await fits(); await shot('returned');
+    await page.getByRole('button', { name: /^Cash Not counted/ }).click(); await sheet.getByRole('textbox').fill('200k'); await fits(); await shot('cash', '#sheet'); await tap('Save'); await page.getByText('You have 200.000đ in cash.').waitFor(); assert.equal(await page.locator('main .big').textContent(), '890.000đ');
+    await page.getByRole('button', { name: /^Techcombank …1234/ }).click(); await sheet.getByRole('textbox').fill('650k'); await fits(); await shot('balance', '#sheet'); await tap('Save'); await page.getByText('Techcombank …1234 has 650.000đ.').waitFor(); assert.equal(await page.locator('main .big').textContent(), '850.000đ');
+    await tap('Add an account'); await sheet.getByLabel('Name').fill('MoMo'); await sheet.getByLabel('How much is in it?').fill('50k'); await tap('Save'); await page.getByText('MoMo has 50.000đ.').waitFor(); assert.equal(await page.locator('main .big').textContent(), '900.000đ'); await fits(); await shot('accounts');
+    await tap('Report'); assert.equal(await page.locator('main .big').first().textContent(), '900.000đ'); await fits(); assert.deepEqual(errors, []);
     const night = await openApp(browser, p, { dark: true }); await night.tap('Money in'); await night.page.getByText('Cashback, not counted').waitFor(); await night.fits(); await night.shot('returned');
   }),
 });

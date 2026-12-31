@@ -423,17 +423,22 @@ export function moneyList(movements, spendings, dayOf, isAside = () => false) {
 // The spending, the gaps and the refunds that still need the person.
 export const toCheck = (rows) => rows.filter((r) => r.todo && (r.type !== 'in' || r.movement));
 
-// The newest balance of each bank account, and what they add up to.
-export function balancesOf(movements) {
+// The newest balance of each account, and what they add up to with the cash.
+// Cash that was never counted is only a guess, so it is left out.
+export function balancesOf(movements, cash = null) {
   const newest = new Map();
   for (const m of [...movements].sort((a, b) => (a.placed_at < b.placed_at ? -1 : 1))) {
     if (m.balance !== null && m.balance !== undefined)
-      newest.set(`${m.app} ${m.account}`, {
-        name: `${appOf(m.app).name}${m.account ? ` …${m.account}` : ''}`,
+      newest.set(`${m.name ? 'own' : 'bank'} ${m.app} ${m.account}`, {
+        name: m.name ?? `${appOf(m.app).name}${m.account ? ` …${m.account}` : ''}`,
+        app: m.app,
+        account: m.account ?? null,
+        manual: Boolean(m.name), // it has no notifications
+        entered: Boolean(m.entered), // the person typed this balance
         balance: m.balance,
         at: m.created_at,
       });
   }
   const accounts = [...newest.values()].sort((a, b) => b.balance - a.balance);
-  return { accounts, total: accounts.reduce((sum, a) => sum + a.balance, 0) };
+  return { accounts, total: accounts.reduce((sum, a) => sum + a.balance, cash?.counted ? cash.amount : 0) };
 }
