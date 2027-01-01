@@ -30,6 +30,8 @@ export const reset = (user = null) =>
     thisMonth: [],
     thisWeek: [],
     filter: null,
+    line: null, // one line of the budget, in Money out
+    allLines: false,
     movements: [],
     balances: [],
     recent: { rows: [], movements: [] },
@@ -173,7 +175,7 @@ function remembered() {
 }
 
 export function choose(id) {
-  Object.assign(state, { objective: id, reportAll: false, filter: null, wallet: null });
+  Object.assign(state, { objective: id, reportAll: false, filter: null, line: null, wallet: null });
   try {
     localStorage.setItem(KEY, id);
   } catch {

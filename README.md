@@ -97,7 +97,7 @@ iOS doesn't promise to pass on every notification, so compare with your bank now
 ## Everything it does
 
 - **Money out:** all spending in one list, with its objective and whether it matches a bank record. Type `45k lunch`, tap a favourite, or scan a receipt or payment screenshot and confirm.
-- **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 or 8 wallets for each objective. Each month has its own budget, and Telegram asks for the next one on the last evening of the month.
+- **Budget:** two layers above labels. An objective (Personal, Family or Business) has wallets, and a wallet has labels. The app suggests 7 or 8 wallets for each objective. Each month has its own budget, with an amount for each label, and Telegram asks for the next one on the last evening of the month. Money out shows what is left of each.
 - **Giving:** what you pay for someone else keeps its type, such as Eating out, and counts in Giving.
 - **Setup:** a new account goes through 6 short steps to set wallets, a budget and targets. Run it again from the Account screen.
 - **Report:** a month shows your bank balance, how fast you spend, what will be left over, and what changed in each category against your usual month, by objective. A week shows the goal, with tips from fixed rules, and each wallet against its plan.

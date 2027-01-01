@@ -23,7 +23,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - **Cash:** the view `cash_now`: the last count, then withdrawals, deposits, cash paybacks and spending paid in cash (`spendings.cash`) without a bank record. Before any count it starts at 0 with the first withdrawal, and is not part of "You have".
 - **To check:** what `toCheck()` in `payments.js` finds in the last 30 days. `spendings.guessed` is a label the bot chose for a shop it didn't know, and `checked` means the person looked at it.
 - **Monthly payment:** a row in `monthly_payments`, found again by its name in the bank's text and its amount.
-- **Month budget:** the amounts of one objective for one month, in `month_budgets`. A month without a row goes on with the newest row before it.
+- **Month budget:** the amounts of one objective for one month, in `month_budgets`: the month, its wallets and its labels. A month without a row goes on with the newest row before it.
 - **Fixed cost:** a label such as rent. It counts in the month and stays out of the weekly goal.
 - **Speed:** everyday spending a day in a month, without fixed costs and large purchases (a tenth of the plan or more).
 - **Left over:** what stays of the plan at the end of the month at this speed, after fixed costs still to pay. It is not the bank balance.
@@ -46,7 +46,9 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - Money set aside never counts as spending, in any total, goal, limit or report.
 - Left to spend = monthly amount − `save` wallets − spending. Weekly goal suggestion = what is left after `save` wallets and fixed costs, × 12 / 52.
 - A given spending counts once: in the Giving wallet, and not in its own label's wallet or limits. Where no wallet is marked `giving`, `given` changes nothing.
-- Read amounts through `budgetAt()` and write them with `saveBudget()` in the app. `monthly_amount` and `weekly_goal` in `objectives`, and `monthly_amount` in `wallets`, are only the start for a month before any row.
+- Read amounts through `budgetAt()` and write them with `saveBudget()` in the app. `monthly_amount` and `weekly_goal` in `objectives`, `monthly_amount` in `wallets` and `monthly_limit` in `labels` are only the start for a month before any row.
+- In the plan of a month, a wallet gets what its labels need (`walletAmount()`). An amount for the whole wallet stays until the labels need more, and its rest is "Not split yet".
+- The lines of `budgetLines()` add up to all spending of the objective.
 - The next month's budget is asked at 22:00 Vietnam time on the last day of a month, and on the first three days while it has no row.
 - "cho" means "for". Only "chợ" and "đi chợ" are the market.
 - Left over = left to spend − fixed costs still to pay − speed × days left, rounded to 10.000đ for each objective, so that the objectives add up. It is shown from day 7. A fixed cost without an amount is expected to cost what it did last month.

@@ -1,62 +1,17 @@
 // Changing the amounts of an objective, a wallet or a label.
 import * as db from '../data/db.js';
-import { app, loadLists, refresh, saveBudget, scope, state } from '../data/state.js';
+import { app, labelOf, loadLists, refresh, saveBudget, scope, state } from '../data/state.js';
+import { homeOf } from '../shared/plan.js';
 import { KINDS } from '../shared/templates.js';
 import { amountInput, confirmDelete, needAmount, optionalAmount } from '../ui/inputs.js';
-import { busy, closeSheet, field, form, h, sheet, toast } from '../ui/ui.js';
+import { closeSheet, field, form, h, sheet, toast } from '../ui/ui.js';
 
-export function objectiveSheet(o) {
-  const amount = amountInput(o.monthly_amount, { name: 'budget', placeholder: '20tr' });
-  const goal = amountInput(o.weekly_goal, { name: 'goal', placeholder: '2tr' });
-  sheet(
-    `${KINDS[o.kind].name} amounts`,
-    form(
-      {},
-      async (f) => {
-        await saveBudget(o.id, {
-          monthly_amount: optionalAmount(f.budget.value),
-          weekly_goal: optionalAmount(f.goal.value),
-        });
-        closeSheet();
-        app.render();
-        toast('Saved.');
-      },
-      field('Monthly amount', amount.input, amount.hint),
-      field('Weekly spending goal', goal.input, goal.hint),
-      h(
-        'p',
-        { class: 'hint' },
-        'The goal leaves out fixed costs and money you set aside. Leave a box empty for no target.',
-      ),
-      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'main' }, 'Save')),
-    ),
-    o.id !== scope(null).objective.id &&
-      h(
-        'div',
-        { class: 'field' },
-        h(
-          'p',
-          { class: 'hint' },
-          'Telegram messages and spending without a label go to your main objective.',
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            onclick: (e) =>
-              busy(e.currentTarget, async () => {
-                await db.update('objectives', o.id, {
-                  position: Math.min(...state.objectives.map((x) => x.position)) - 1,
-                });
-                await loadLists();
-                closeSheet();
-                app.render();
-              }),
-          },
-          `Make ${KINDS[o.kind].name} the main one`,
-        ),
-      ),
-  );
+// Telegram messages and spending without a label go to the main objective.
+export async function makeMain(o) {
+  await db.update('objectives', o.id, { position: Math.min(...state.objectives.map((x) => x.position)) - 1 });
+  await loadLists();
+  app.render();
+  toast(`${KINDS[o.kind].name} is the main one. Telegram messages without a label go there.`);
 }
 
 export function walletSheet(w) {
@@ -187,7 +142,13 @@ export function labelSheet(label, walletId) {
           target_amount: saving() && f.target.value.trim() ? needAmount(f.target.value, 'a target') : null,
           target_start: saving() ? (optionalAmount(f.start.value) ?? 0) : 0,
         };
-        if (label) Object.assign(label, await db.update('labels', label.id, values));
+        if (label && state.objectives.length) {
+          const { monthly_limit, ...rest } = values;
+          await db.update('labels', label.id, rest);
+          await loadLists();
+          const home = homeOf(state)(labelOf(label.id));
+          await saveBudget(home, { labels: { [label.id]: monthly_limit } });
+        } else if (label) Object.assign(label, await db.update('labels', label.id, values));
         else
           state.labels.push(
             ...(await db.insert('labels', [

@@ -186,6 +186,9 @@ export async function save(d) {
       month: monthStart(today()),
       ...amounts,
       wallets: Object.fromEntries(list.map((w) => [w.id, w.amount || null])),
+      labels: Object.fromEntries(
+        list.flatMap((w) => w.labels.filter((l) => l.on).map((l) => [l.id, l.limit ?? null])),
+      ),
     },
   ]);
   // Labels and wallets that were unticked keep their spending.

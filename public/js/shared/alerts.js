@@ -5,6 +5,7 @@ import { addDays, addMonths, formatDay, monthStart, weekStart } from './dates.js
 import {
   budgetAt,
   budgetDue,
+  budgetLines,
   inWallet,
   limitsOf,
   monthOf,
@@ -25,6 +26,15 @@ export function crossedLimits(limits, before, after) {
       ? `${l.name} is ${formatMoney(spent - l.limit)} over its limit.`
       : `${l.name} is at ${Math.round((spent / l.limit) * 100)}% of its limit.`;
   });
+}
+
+// What is left of the budget a spending belongs to, such as "Eating out:
+// 550.000đ left of 1.500.000đ", or '' without one. Going over has its own line.
+export function leftLine(scope, row, rows) {
+  const line = budgetLines(scope, rows).find((l) => !l.saving && l.limit && l.has(row));
+  return line && line.used <= line.limit
+    ? `${line.name}: ${formatMoney(line.limit - line.used)} left of ${formatMoney(line.limit)}.`
+    : '';
 }
 
 // Supplies named by a spending, such as "gạo", with the day they were bought.

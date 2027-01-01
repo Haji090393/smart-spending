@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { balancesOf, moneyList } from '../public/js/shared/payments.js';
+import { TEMPLATES } from '../public/js/shared/templates.js';
 
 const LAB = process.argv[2];
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -277,6 +278,19 @@ function planned(p) {
     insert into labels (user_id, wallet_id, name, position) select '${p.id}', w.id, l.name, l.pos from wallets w join (values ('Food', 'Groceries', 1), ('Food', 'Cafés & bars', 2), ('Wellbeing', 'Self-care', 3), ('Joy', 'Shopping', 4), ('Joy', 'Fun', 5), ('Giving', 'Gifts', 6), ('Safety', 'Emergency fund', 7)) l (wallet, name, pos) on l.wallet = w.name where w.user_id = '${p.id}';
     insert into month_budgets (user_id, objective_id, month, monthly_amount, wallets) select '${p.id}', o.id, '2026-12-01', o.monthly_amount, (select jsonb_object_agg(id, monthly_amount) from wallets w where w.objective_id = o.id) from objectives o where o.user_id = '${p.id}' and kind = 'personal'`);
 }
+// Personal and Family as the setup makes them, with amounts for wallets only.
+function suggested(p) {
+  sql(`delete from objectives where user_id = '${p.id}'; delete from labels where user_id = '${p.id}'`);
+  for (const [position, [kind, total]] of [['personal', 15000000], ['family', 20000000]].entries()) {
+    const o = crypto.randomUUID(); sql(`insert into objectives (id, user_id, kind, position, monthly_amount) values ('${o}', '${p.id}', '${kind}', ${position}, ${total})`);
+    for (const [i, w] of TEMPLATES[kind].entries()) {
+      const wallet = crypto.randomUUID(); const on = w.labels.filter((l) => l.on); sql(`insert into wallets (id, user_id, objective_id, name, kind, giving, monthly_amount, position) values ('${wallet}', '${p.id}', '${o}', '${w.name}', '${w.kind}', ${w.giving}, ${(total * (w.share + (kind === 'personal' && w.name === 'Essentials' ? 20 : w.name === 'Food' && kind === 'personal' ? -20 : 0))) / 100 || 'null'}, ${i});
+        insert into labels (user_id, wallet_id, name, fixed, position) values ${on.map((l, j) => `('${p.id}', '${wallet}', '${l.name}', ${l.fixed}, ${i * 20 + j})`).join()}`);
+    }
+    sql(`insert into month_budgets (user_id, objective_id, month, monthly_amount, wallets) select '${p.id}', '${o}', '2026-12-01', ${total}, jsonb_object_agg(id, monthly_amount) from wallets where objective_id = '${o}'`);
+  }
+}
+const spent = (p, amount, label, kind, day, note = label) => sql(`insert into spendings (user_id, amount, note, spent_on, label_id, objective_id) select '${p.id}', ${amount}, '${note}', '${day}', l.id, o.id from labels l join wallets w on w.id = l.wallet_id join objectives o on o.id = w.objective_id where l.user_id = '${p.id}' and l.name = '${label}' and o.kind = '${kind}'`);
 const cron = async (route) => { const secret = sql("select value from private.config where key = 'cron_secret'"); const r = await fetch(`${BOT}/${route}`, { method: 'POST', headers: { 'x-cron-secret': secret }, body: '{}' }); return r.status; };
 const january = (p) => sql(`select monthly_amount || ' ' || (wallets ->> (select id::text from wallets where user_id = '${p.id}' and name = 'Essentials')) from month_budgets where user_id = '${p.id}' and month = '2027-01-01'`);
 
@@ -289,7 +303,7 @@ group('Types, giving and the budget of a month', {
   'A gift has no such button, and neither has Business': async (p) => { planned(p); await p.say('200k quà cho mẹ'); await p.say('200k lunch for business'); assert.doesNotMatch(JSON.stringify(p.read()), /For someone else|It was for me/); },
   'A bank payment for a friend: one tap': async (p) => { planned(p); await p.tcb(-300000, 700000, 'QR NHA HANG'); await p.press('For someone else'); assert.match(texts(p.read()), /Giving · Eating out/); await p.press('My own transfer'); await isTransfer(p, 'Techcombank to your account'); },
   'Asked on the last day at 22:00, once, then kept with a tap': async (p) => {
-    planned(p); await p.say('200k massage'); p.read();
+    planned(p); spent(p, 200000, 'Self-care', 'personal', '2026-12-28');
     try {
       botClock('2026-12-30T22:00:00+07:00'); assert.equal(await cron('budget'), 200); assert.equal(p.read().length, 0);
       botClock('2026-12-31T22:00:00+07:00'); await cron('budget'); await cron('budget'); const asked = p.read(); assert.equal(asked.length, 1); assert.match(asked[0].text, /January starts tomorrow[\s\S]*200\.000đ spent in December of 13\.500\.000đ/);
@@ -516,14 +530,42 @@ group('The types and budgets in a browser', {
     assert.deepEqual(errors.filter((e) => !/^(Warning: Parameter not found|Estimating resolution|Detected \d+ diacritics|Image too small|Line cannot)/.test(e)), []);
   }),
   'The new month: opened from Telegram, set, and December unchanged': (p) => inBrowser(async (browser) => {
-    planned(p); await p.say('3200k nhà hàng'); await p.say('200k massage');
+    planned(p); spent(p, 3200000, 'Eating out', 'personal', '2026-12-28'); spent(p, 200000, 'Self-care', 'personal', '2026-12-28');
     const { page, errors, tap, fits, shot } = await openApp(browser, p, { at: '2026-12-31T22:05:00+07:00', path: '#budget' });
     await page.getByRole('heading', { name: /January budget/ }).waitFor(); assert.equal(await page.getByLabel('To use in January').inputValue(), '15.000.000'); await page.getByText('Over', { exact: true }).waitFor(); await fits(); await shot('january');
-    await tap('More for Food'); await tap('Use this for January'); await page.getByText(/off your wallets first/).waitFor();
-    await tap('Less for Essentials'); await tap('Use this for January'); await page.getByText(/January’s budget is set/).waitFor(); assert.equal(january(p), '15000000 8900000');
-    assert.match(await page.locator('main').textContent(), /Essentials9\.000\.000đ/); await tap('Change January’s budget'); assert.equal(await page.getByLabel('Food, in January').inputValue(), '3.100.000');
-    assert.deepEqual(errors.filter((e) => !e.includes('off your wallets first')), []);
+    await page.getByLabel('Not split in Food, in January').fill('3tr1'); await tap('Use this for January'); await page.getByText(/off your labels/).waitFor();
+    await page.getByLabel('Not split in Essentials, in January').fill('8tr9'); await tap('Use this for January'); await page.getByText(/January’s budget is set/).waitFor(); assert.equal(january(p), '15000000 8900000');
+    assert.match(await page.locator('main').textContent(), /Essentials9\.000\.000đ/); await tap('Change January’s budget'); assert.equal(await page.getByLabel('Not split in Food, in January').inputValue(), '3.100.000');
+    assert.deepEqual(errors.filter((e) => !e.includes('off your labels')), []);
     const next = await openApp(browser, p, { at: '2027-01-05T09:00:00+07:00' }); await next.tap('Budget'); assert.match(await next.page.locator('main').textContent(), /Essentials8\.900\.000đ/); assert.equal(await next.page.getByText('has no budget yet').count(), 0);
+  }),
+  'Each label gets an amount, for Personal then Family, and Money out follows it': (p) => inBrowser(async (browser) => {
+    suggested(p); for (const [amount, label, kind] of [[1650000, 'Eating out', 'personal'], [420000, 'Cafés & bars', 'personal'], [900000, 'Shopping', 'personal'], [3000000, 'Groceries', 'family']]) spent(p, amount, label, kind, '2026-12-20');
+    const at = '2027-01-01T09:00:00+07:00'; const { page, errors, tap, fits, shot } = await openApp(browser, p, { at }); await page.getByText('January has no budget yet').waitFor(); await tap('Set budget');
+    await page.getByRole('heading', { name: 'January budget, Personal' }).waitFor(); const rest = () => page.locator('.settle p').textContent();
+    const put = async (label, text) => { const box = page.getByLabel(`${label}, in January`, { exact: true }); await box.fill(text); await box.blur(); };
+    assert.match(await rest(), /Left to give out0đ/); await put('Transport', '800k'); await put('Subscriptions', '450k'); await put('Home bills', '1tr2');
+    assert.equal(await page.getByLabel('Not split in Essentials, in January').inputValue(), '5.050.000'); assert.match(await rest(), /Left to give out0đ/);
+    await put('Not split in Essentials', '4tr'); assert.match(await rest(), /Left to give out1\.050\.000đ/); await put('Eating out', '1tr5'); assert.match(await rest(), /Too much by450\.000đ/);
+    await put('Not split in Essentials', '2tr'); await put('Cafés & bars', '400k'); await put('Fashion', '500k'); await put('Investment', '1tr'); await fits(); await shot('plan-personal'); await page.screenshot({ path: `${LAB}/plan-view.png` });
+    await page.getByRole('button', { name: 'Add a label to Wellbeing' }).click(); await page.locator('#sheet').getByLabel('Name').fill('Skincare'); await page.locator('#sheet').getByLabel('Monthly amount').fill('200k'); await tap('Save'); await page.getByLabel('Skincare, in January').waitFor(); assert.equal(await page.getByLabel('Eating out, in January').inputValue(), '1.500.000');
+    await tap('Save, then Family'); await page.getByRole('heading', { name: 'January budget, Family' }).waitFor(); await put('Groceries', '3tr5'); await put('Eating out', '1tr'); await put('Fashion', '500k'); await put('Investment', '1tr'); await fits(); await shot('plan-family'); await tap('Use this for January'); await page.getByText('January’s budget is set for Family.').waitFor();
+    const amounts = (month) => sql(`select string_agg(o.kind || ' ' || l.name || ' ' || (b.labels ->> l.id::text), ', ' order by o.position, l.name) from month_budgets b join objectives o on o.id = b.objective_id join labels l on b.labels ? l.id::text where b.user_id = '${p.id}' and b.month = '${month}' and b.labels ->> l.id::text is not null`);
+    assert.equal(amounts('2027-01-01'), 'personal Cafés & bars 400000, personal Eating out 1500000, personal Fashion 500000, personal Home bills 1200000, personal Investment 1000000, personal Skincare 200000, personal Subscriptions 450000, personal Transport 800000, family Eating out 1000000, family Fashion 500000, family Groceries 3500000, family Investment 1000000'); assert.equal(amounts('2026-12-01'), '');
+    for (const [amount, label, kind, note] of [[380000, 'Eating out', 'personal', 'com tam'], [430000, 'Cafés & bars', 'personal', 'wine bar'], [120000, 'Transport', 'personal', 'grab'], [450000, 'Subscriptions', 'personal', 'netflix'], [320000, 'Fashion', 'personal', 'ao moi'], [1250000, 'Groceries', 'family', 'sieu thi'], [1000000, 'Investment', 'personal', 'chung chi quy'], [90000, 'Shopping', 'personal', 'shopee']]) spent(p, amount, label, kind, '2027-01-01', note);
+    for (const dark of [false, true]) {
+      const next = await openApp(browser, p, { at, dark }); await next.page.getByRole('heading', { name: 'Budget', exact: true }).waitFor(); await next.fits(); await next.shot('out-all'); await next.page.locator('main .list button').filter({ hasText: 'Personal' }).first().click();
+      await next.page.getByText('Over by 30.000đ').waitFor(); await next.fits(); await next.shot('out-personal'); await next.page.locator('main .list button').filter({ hasText: /^Eating out/ }).first().click(); await next.page.locator('.picked').getByText('Eating out').waitFor(); const text = await next.page.locator('main').textContent(); assert.match(text, /com tam/); assert.doesNotMatch(text, /wine bar/); await next.shot('out-line');
+      await next.tap('Show all spending'); await next.page.getByText('wine bar').waitFor(); await next.page.getByRole('button', { name: /^Show all \d+$/ }).click(); await next.page.getByText('Done', { exact: true }).first().waitFor(); await next.fits(); await next.shot('out-lines');
+      if (!dark) { await next.page.getByRole('textbox').first().fill('120k bun cha'); await next.tap('Add'); await next.page.getByText('Eating out: 1.000.000đ left of 1.500.000đ.').waitFor(); await next.tap('Undo'); await next.page.getByText('Removed.').waitFor(); }
+      await next.tap('Budget'); await next.fits(); await next.shot('budget-after'); await next.tap('Change January’s budget'); assert.equal(await next.page.getByLabel('Fashion, in January').inputValue(), '500.000'); await next.fits(); await next.shot('plan-again'); await next.tap('Budget'); assert.deepEqual(next.errors, []);
+      await next.tap('Money out'); await next.tap('Previous month'); await next.page.getByText('December 2026').waitFor(); assert.doesNotMatch(await next.page.locator('main').textContent(), /Over by 30/); await next.close();
+    }
+    assert.deepEqual(errors, []);
+  }),
+  'Changing a label’s amount keeps the months before, and Telegram says what is left': (p) => inBrowser(async (browser) => {
+    planned(p); const { page, tap } = await openApp(browser, p); await tap('Budget'); await page.getByRole('button', { name: /^Food/ }).click(); await page.getByRole('button', { name: /^Eating out/ }).click(); await page.getByLabel('Monthly amount').fill('1tr'); await tap('Save'); await page.getByText('Saved.').waitFor();
+    assert.equal(sql(`select monthly_limit is null from labels where user_id = '${p.id}' and name = 'Eating out' and wallet_id in (select id from wallets where name = 'Food')`), 't'); await p.say('45k lunch'); assert.match(texts(p.read()), /Eating out: 955\.000đ left of 1\.000\.000đ/);
   }),
   'The card in the app keeps the same budget with one tap': (p) => inBrowser(async (browser) => {
     planned(p); const { page, tap, shot } = await openApp(browser, p, { at: '2026-12-31T09:00:00+07:00' }); await page.getByText('January starts tomorrow').waitFor(); await shot('due'); await tap('Keep the same'); await page.getByText(/January has the same budget/).waitFor(); assert.equal(january(p), '15000000 9000000'); assert.equal(await page.getByText('January starts tomorrow').count(), 0);

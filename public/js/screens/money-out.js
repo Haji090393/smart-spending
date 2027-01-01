@@ -3,8 +3,8 @@ import { app, choose, labelName, scope, scopeWith, state, suggest } from '../dat
 import { formatDay, monthStart, today } from '../shared/dates.js';
 import { formatMoney, parseQuick } from '../shared/money.js';
 import { givenFor, placeFor, takeObjective } from '../shared/placing.js';
-import { budgetAt, monthOf, scopeOf, scopes } from '../shared/plan.js';
-import { sum, supplyStatus } from '../shared/report.js';
+import { budgetAt, budgetLines, monthOf, scopeOf, scopes } from '../shared/plan.js';
+import { limitState, sum, supplyStatus } from '../shared/report.js';
 import { KINDS } from '../shared/templates.js';
 import { accountSheet } from '../sheets/account.js';
 import { alertsSheet } from '../sheets/alerts.js';
@@ -12,8 +12,9 @@ import { favouritesSheet } from '../sheets/favourites.js';
 import { movementSheet } from '../sheets/movement.js';
 import { reviewImages } from '../sheets/scan.js';
 import { confirmLabel, quickRow, saveSpending, spendingSheet } from '../sheets/spending.js';
+import { pictureOf } from '../ui/icons.js';
 import { labelTile } from '../ui/inputs.js';
-import { big, busy, form, h, icon, meter, picture, tile } from '../ui/ui.js';
+import { big, busy, form, h, icon, meter, picture, ruled, section, tile } from '../ui/ui.js';
 import { byDay, checkList, matchLine, monthBar, monthList, time } from './money-list.js';
 import { budgetCard } from './month-plan.js';
 
@@ -207,6 +208,111 @@ function leftHero(name) {
   ];
 }
 
+// The month's spending against its budget, what is most used up first. A tap
+// shows only the spending of one line.
+const SHORT = 5;
+
+function budgetList(s, lines) {
+  if (!lines.some((l) => l.limit !== null)) return null;
+  const rank = (l) => (l.saving ? -2 : l.limit === null ? -1 : l.limit ? l.used / l.limit : 0);
+  const sorted = [...lines].sort((a, b) => rank(b) - rank(a) || b.used - a.used);
+  const shown = state.allLines ? sorted : sorted.filter((l, i) => i < SHORT || l.key === state.line);
+  return [
+    section('Budget', 'Left'),
+    h(
+      'ul',
+      { class: 'list' },
+      shown.map((l) => {
+        const over = !l.saving && limitState(l.used, l.limit) === 'over';
+        const plain = (n) => formatMoney(n).slice(0, -1);
+        return ruled({
+          lead: tile(
+            l.label || l.wallet ? pictureOf(l.label?.name, l.wallet?.name) : 'tag',
+            s.objective.kind,
+          ),
+          name: l.name,
+          state: `${s.objective.kind} ${over ? 'over' : ''}`,
+          right:
+            l.limit === null
+              ? formatMoney(l.used)
+              : over
+                ? `Over by ${formatMoney(l.used - l.limit)}`
+                : l.used >= l.limit && (l.saving || l.paid)
+                  ? 'Done'
+                  : `${formatMoney(l.limit - l.used)}${l.saving ? ' to go' : ''}`,
+          sub:
+            l.limit === null
+              ? 'Spent, no budget'
+              : `${plain(l.used)} of ${plain(l.limit)}${l.saving ? ' set aside' : ''}`,
+          bar: l.limit !== null && [l.used, l.limit],
+          onclick: () => {
+            state.line = state.line === l.key ? null : l.key;
+            app.render();
+            document.querySelector('.picked')?.scrollIntoView({ block: 'center' });
+          },
+        });
+      }),
+    ),
+    sorted.length > SHORT &&
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'link',
+          onclick: () => {
+            state.allLines = !state.allLines;
+            app.render();
+          },
+        },
+        state.allLines ? 'Show fewer' : `Show all ${sorted.length}`,
+      ),
+  ];
+}
+
+// With several objectives, each one against its own budget. A tap opens it.
+function objectiveList(data) {
+  const parts = scopes(data).map((s) => ({ s, m: monthOf(s, state.rows) }));
+  return (
+    parts.some((p) => p.m.planned !== null) && [
+      section('Budget', 'Left'),
+      h(
+        'ul',
+        { class: 'list' },
+        parts.map(({ s, m }) => {
+          const { kind, id } = s.objective;
+          const over = m.planned !== null && m.left < 0;
+          return ruled({
+            lead: tile(
+              pictureOf({ personal: 'self-care', family: 'home', business: 'operations' }[kind]),
+              kind,
+            ),
+            name: s.name,
+            state: `${kind} ${over ? 'over' : ''}`,
+            right:
+              m.planned === null
+                ? formatMoney(m.spent)
+                : over
+                  ? `Over by ${formatMoney(-m.left)}`
+                  : formatMoney(m.left),
+            sub:
+              m.planned === null
+                ? 'Spent, no budget'
+                : `${formatMoney(m.spent).slice(0, -1)} of ${formatMoney(m.planned).slice(0, -1)}`,
+            bar: m.planned !== null && [m.spent, m.planned],
+            onclick: () => pickFilter(id),
+          });
+        }),
+      ),
+    ]
+  );
+}
+
+function pickFilter(id) {
+  if (state.objectives.some((o) => o.id === id)) choose(id);
+  Object.assign(state, { filter: id, line: null, allLines: false });
+  app.render();
+}
+
 // Filters on one line that moves sideways, with the chosen one in view.
 function oneLine(...filters) {
   const line = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter' }, ...filters);
@@ -250,13 +356,16 @@ function outList() {
   const isNow = state.month === monthStart(today());
   const name = formatDay(state.month, { month: 'long' });
   // Another month is shown with the budget it had.
-  const s =
-    state.objectives.some((o) => o.id === filter) &&
-    scopeOf(budgetAt(state, state.budgets, state.month), filter);
+  const then = budgetAt(state, state.budgets, state.month);
+  const s = state.objectives.some((o) => o.id === filter) && scopeOf(then, filter);
   const objective = s && s.objective;
   const uncounted = (r) => !r.counted && !r.check && !r.aside;
   const open = checkList();
-  const shown =
+  // One objective, chosen or the only one, is shown label by label.
+  const one = s || (!filter && state.objectives.length === 1 && scopeOf(then));
+  const lines = one ? budgetLines(one, state.rows) : [];
+  const line = lines.find((l) => l.key === state.line);
+  const listed =
     filter === 'check'
       ? open
       : rows.filter((r) =>
@@ -266,6 +375,7 @@ function outList() {
               ? uncounted(r)
               : !uncounted(r),
         );
+  const shown = line ? listed.filter((r) => r.spending && line.has(r.spending)) : listed;
   const counted = rows.filter((r) => r.counted);
   const pick = (id, text, kind) =>
     h(
@@ -273,11 +383,7 @@ function outList() {
       {
         type: 'button',
         'aria-pressed': String((filter ?? null) === id),
-        onclick: () => {
-          if (state.objectives.some((o) => o.id === id)) choose(id);
-          state.filter = id;
-          app.render();
-        },
+        onclick: () => pickFilter(id),
       },
       kind && h('i', { class: `dot ${kind}` }),
       text,
@@ -342,6 +448,25 @@ function outList() {
       state.objectives.length > 1 && state.objectives.map((o) => pick(o.id, KINDS[o.kind].name, o.kind)),
       rows.some(uncounted) && pick('not', 'Not counted'),
     ),
+    one ? budgetList(one, lines) : !filter && objectiveList(then),
+    line &&
+      h(
+        'div',
+        { class: 'between picked' },
+        h('h2', {}, line.name),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link',
+            onclick: () => {
+              state.line = null;
+              app.render();
+            },
+          },
+          'Show all spending',
+        ),
+      ),
     filter === 'check' &&
       open.length > 0 &&
       h(
@@ -355,7 +480,7 @@ function outList() {
       h(
         'p',
         { class: 'empty' },
-        EMPTY[filter] ??
+        (line ? 'Nothing spent here this month.' : EMPTY[filter]) ??
           (isNow
             ? 'No spending yet this month. Try typing “45k lunch” above.'
             : 'No spending in this month.'),

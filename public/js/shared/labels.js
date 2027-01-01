@@ -28,8 +28,9 @@ const WORDS = {
   'Medical|Medicine|Health': 'thuoc,nha thuoc,pharmacity,long chau,an khang,pharmacy,medicine',
   'Medical|Check-ups|Health': 'benh vien,phong kham,kham,kham benh,nha khoa,hospital,doctor,dentist',
   'Fitness|Gym|Health': 'gym,yoga,pilates',
-  'Shopping|Toys & clothes':
-    'shopee,lazada,tiki,tiktok,tiktok shop,uniqlo,quan ao,ao,giay,dep,my pham,clothes,shoes,skincare,cosmetics',
+  'Shopping|Toys & clothes': 'shopee,lazada,tiki,tiktok,tiktok shop,my pham,skincare,cosmetics',
+  'Fashion|Shopping|Toys & clothes':
+    'uniqlo,zara,quan ao,ao,ao dai,giay,dep,tui xach,thoi trang,clothes,shoes,fashion',
   'Entertainment|Fun|Outings':
     'entertainment,fun,giai tri,xem phim,cgv,galaxy cinema,phim,karaoke,game,steam,movie,cinema,concert',
   'Gifts|Entertainment|Fun': 'qua,qua tang,mung cuoi,gift',

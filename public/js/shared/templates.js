@@ -27,7 +27,7 @@ export const TEMPLATES = {
     ['Essentials', 'spend', 30, 'Rent!, Home bills!, Phone!, Subscriptions!, Home supplies, Transport'],
     ['Food', 'spend', 20, 'Groceries, Eating out, Cafés & bars'],
     ['Wellbeing', 'spend', 5, 'Self-care, Medical, Fitness'],
-    ['Joy', 'spend', 10, 'Entertainment, Shopping, Travel'],
+    ['Joy', 'spend', 10, 'Entertainment, Shopping, Fashion, Travel'],
     ['Growth', 'spend', 10, 'Courses, Books, Events?'],
     ['Giving', 'spend', 5, 'Gifts, Parents, Charity'],
     ['Safety', 'save', 10, 'Emergency fund*, Insurance'],
@@ -38,9 +38,9 @@ export const TEMPLATES = {
     ['Food', 'spend', 25, 'Groceries, Eating out, Cafés & bars'],
     ['Children', 'spend', 15, 'Childcare, Toys & clothes'],
     ['Wellbeing', 'spend', 5, 'Self-care, Medical, Fitness'],
-    ['Joy', 'spend', 5, 'Entertainment, Outings, Travel, Gifts'],
+    ['Joy', 'spend', 5, 'Entertainment, Outings, Fashion, Travel, Gifts'],
     ['Safety', 'save', 10, 'Emergency fund*, Insurance'],
-    ['Future', 'save', 10, 'Saving, Education fund, Investment?'],
+    ['Future', 'save', 10, 'Saving, Education fund, Investment'],
   ),
   // Businesses differ too much for a useful split.
   business: wallets(
