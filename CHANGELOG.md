@@ -5,6 +5,7 @@
 - The budget of a month gives each label its own amount, such as Eating out or Transport, for one objective after the other. A wallet is the sum of its labels. What a wallet had before stays as "Not split yet" until it is given to labels.
 - Each label shows what it used in the month before. What is left to give out stays in view.
 - Money out shows the budget of each objective, and of each label once an objective is chosen, with what is most used up first. A tap on a label lists only its spending. Earlier months keep the budget they had.
+- **Suggest a split** fills in the whole month from one total: the emergency fund first, with all of the 20% for savings until its target is reached, then bills at what they cost last month, then everyday labels by fixed shares. Amounts that were typed stay, and the rest is fitted around them. Rent is asked for, not guessed. In Business it is the reserve fund, then what each label used last month.
 - After a spending is added, the app and Telegram say what is left for its label.
 - The budget of the running month can be changed the same way, from Budget.
 - New suggested label Fashion in Personal and Family, and Investment in Family. Clothes and shoes go to Fashion.

@@ -48,6 +48,7 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - A given spending counts once: in the Giving wallet, and not in its own label's wallet or limits. Where no wallet is marked `giving`, `given` changes nothing.
 - Read amounts through `budgetAt()` and write them with `saveBudget()` in the app. `monthly_amount` and `weekly_goal` in `objectives`, `monthly_amount` in `wallets` and `monthly_limit` in `labels` are only the start for a month before any row.
 - In the plan of a month, a wallet gets what its labels need (`walletAmount()`). An amount for the whole wallet stays until the labels need more, and its rest is "Not split yet".
+- A suggested split (`suggest.js`) goes in this order: the emergency fund until its target, other savings, bills, everyday labels. It never changes an amount the person typed, and uses all of the month in Personal and Family. Its shares are the numbers in `templates.js`, which add up to the share of each wallet.
 - The lines of `budgetLines()` add up to all spending of the objective.
 - The next month's budget is asked at 22:00 Vietnam time on the last day of a month, and on the first three days while it has no row.
 - "cho" means "for". Only "chợ" and "đi chợ" are the market.
@@ -88,6 +89,7 @@ In `public/js/shared`:
 |---|---|
 | `plan.js` | The sums over objectives, wallets, labels and month budgets |
 | `templates.js` | The objectives there are, and the wallets and labels suggested for each |
+| `suggest.js` | The suggested split of a month's amount over the labels. Only the app uses it |
 | `placing.js`, `labels.js` | Finding the objective and the label from words |
 | `insight.js` | The monthly report: speed, left over, and what changed. Only the app uses it |
 | `report.js`, `alerts.js` | Weekly report, limits, evening message |

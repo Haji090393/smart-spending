@@ -5,6 +5,7 @@ import { formatMoney, parseQuick } from '../shared/money.js';
 import { givenFor, placeFor, takeObjective } from '../shared/placing.js';
 import { budgetAt, budgetLines, monthOf, scopeOf, scopes } from '../shared/plan.js';
 import { limitState, sum, supplyStatus } from '../shared/report.js';
+import { savedFirst } from '../shared/suggest.js';
 import { KINDS } from '../shared/templates.js';
 import { accountSheet } from '../sheets/account.js';
 import { alertsSheet } from '../sheets/alerts.js';
@@ -214,7 +215,10 @@ const SHORT = 5;
 
 function budgetList(s, lines) {
   if (!lines.some((l) => l.limit !== null)) return null;
-  const rank = (l) => (l.saving ? -2 : l.limit === null ? -1 : l.limit ? l.used / l.limit : 0);
+  // What is saved first stays on top until it is done.
+  const first = (l) => l.saving && l.label && l.used < l.limit && savedFirst(s.objective.kind, l.label);
+  const rank = (l) =>
+    first(l) ? 1e9 : l.saving ? -2 : l.limit === null ? -1 : l.limit ? l.used / l.limit : 0;
   const sorted = [...lines].sort((a, b) => rank(b) - rank(a) || b.used - a.used);
   const shown = state.allLines ? sorted : sorted.filter((l, i) => i < SHORT || l.key === state.line);
   return [

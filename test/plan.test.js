@@ -18,6 +18,7 @@ import {
   walletAmount,
   weeklyGoal,
 } from '../public/js/shared/plan.js';
+import { suggestSplit } from '../public/js/shared/suggest.js';
 import { TEMPLATES } from '../public/js/shared/templates.js';
 import { PLAN, TODAY, spend } from './fixtures.js';
 
@@ -188,6 +189,59 @@ test('each month keeps its budget, and is asked for until it has one', () => {
     /January has started/,
   );
   assert.equal(budgetMessage({ rows, data: PLAN, budgets: [december], today: '2027-01-04' }), '');
+});
+
+test('a suggested split saves first, keeps what was typed and uses the whole month', () => {
+  const planOf = (kind) => ({
+    objectives: [{ id: 'O', kind, position: 0, monthly_amount: 20000000, weekly_goal: null }],
+    wallets: TEMPLATES[kind].map((w, position) => ({ ...w, id: w.name, objective_id: 'O', position })),
+    labels: TEMPLATES[kind].flatMap((w) =>
+      w.labels.map((l, position) => ({ ...l, id: l.name, wallet_id: w.name, position, monthly_limit: null })),
+    ),
+  });
+  for (const kind of ['personal', 'family'])
+    for (const w of TEMPLATES[kind])
+      assert.equal(
+        w.labels.reduce((n, l) => n + l.share, 0),
+        w.share,
+        w.name,
+      );
+  const split = (kind, options) =>
+    suggestSplit({ scope: scopeOf(planOf(kind), 'O'), total: 20000000, ...options });
+  const all = (amounts) => Object.values(amounts).reduce((n, x) => n + (x ?? 0), 0);
+
+  const family = split('family');
+  assert.equal(family['Emergency fund'], 4000000); // all of the 20% for savings
+  assert.equal(family.Investment, null);
+  assert.equal(split('personal', { typed: { Investment: 1000000 } })['Emergency fund'], 3000000);
+  assert.equal(family.Rent, null);
+  assert.equal(family['Home bills'], 1600000);
+  assert.ok(family.Groceries > family['Eating out']);
+  assert.equal(all(family), 20000000);
+  // Odd totals and small ones are used up too.
+  for (const total of [1230000, 7777000, 33333333]) assert.equal(all(split('family', { total })), total);
+
+  // Rent and a cleared label stay, savings don't shrink, and the rest is fitted around them.
+  const typed = split('family', { typed: { Rent: 5000000, Childcare: null } });
+  assert.deepEqual(
+    [typed.Rent, typed.Childcare, typed['Emergency fund'], all(typed)],
+    [5000000, null, 4000000, 20000000],
+  );
+  // A bill costs what it cost last month.
+  const billed = split('family', { rows: [spend('Home bills', 1234000), spend('Rent', 6000000)] });
+  assert.deepEqual([billed['Home bills'], billed.Rent, all(billed)], [1240000, 6000000, 20000000]);
+
+  // Almost at the target: only what is missing, and the other savings get the rest.
+  const data = planOf('personal');
+  data.labels.find((l) => l.id === 'Emergency fund').target_amount = 30000000;
+  const near = suggestSplit({ scope: scopeOf(data, 'O'), total: 20000000, saved: () => 29500000 });
+  assert.deepEqual([near['Emergency fund'], near.Saving, near.Investment], [500000, 1750000, 1750000]);
+  // More typed than there is: nothing goes below zero.
+  const much = split('personal', { typed: { Rent: 30000000 } });
+  assert.ok(Object.values(much).every((n) => n === null || n > 0));
+  // Business has no usual split: the reserve, and what was used.
+  const business = split('business', { rows: [spend('Ads', 300000)] });
+  assert.deepEqual([business['Reserve fund'], business.Ads, all(business)], [2000000, 300000, 2300000]);
 });
 
 test('a label has its own amount in each month', () => {

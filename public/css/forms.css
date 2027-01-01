@@ -103,6 +103,19 @@ fieldset:has(> .types) {
     font-size: 2.2rem;
   }
 }
+/* How the month is split, and the button that does it. */
+.suggest > * + * {
+  margin-top: 10px;
+}
+.suggest dl {
+  margin: 0;
+}
+.suggest dd {
+  margin: 0;
+}
+.suggest .between + .between {
+  margin-top: 4px;
+}
 .planned {
   display: flex;
   align-items: center;

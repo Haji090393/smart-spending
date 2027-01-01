@@ -1,6 +1,6 @@
 // Setting the budget of a new month.
 import * as db from '../data/db.js';
-import { app, loadLists, saveBudget, scope, state } from '../data/state.js';
+import { app, loadLists, saveBudget, scope, state, totalSaved } from '../data/state.js';
 import { addDays, addMonths, formatDay, today } from '../shared/dates.js';
 import { formatMoney, parseAmount } from '../shared/money.js';
 import {
@@ -14,6 +14,7 @@ import {
   weeklyGoal,
 } from '../shared/plan.js';
 import { sum } from '../shared/report.js';
+import { rentMissing, suggestSplit } from '../shared/suggest.js';
 import { KINDS } from '../shared/templates.js';
 import { labelSheet } from '../sheets/budget.js';
 import { pictureOf } from '../ui/icons.js';
@@ -104,6 +105,8 @@ export async function openPlan(month, id) {
     last,
     total: s.objective.monthly_amount,
     goal: s.objective.weekly_goal,
+    typed: new Set(), // labels whose amount a suggestion leaves alone
+    suggested: false,
     labels: Object.fromEntries(s.labels.map((l) => [l.id, l.monthly_limit ?? null])),
     // A wallet with more than its labels need keeps that amount.
     wallets: Object.fromEntries(
@@ -120,7 +123,11 @@ export function planView() {
   const { plan } = state;
   const s = scopeOf(state, plan.objective);
   // A label that was added from here starts with the amount it was given.
-  for (const l of s.labels) if (!(l.id in plan.labels)) plan.labels[l.id] = l.monthly_limit ?? null;
+  for (const l of s.labels)
+    if (!(l.id in plan.labels)) {
+      plan.labels[l.id] = l.monthly_limit ?? null;
+      if (l.monthly_limit) plan.typed.add(l.id);
+    }
   const before = budgetLines(scopeOf(budgetAt(state, state.budgets, plan.last), plan.objective), plan.rows);
   const next = monthName(plan.month);
   const last = formatDay(plan.last, { month: 'short' });
@@ -200,6 +207,7 @@ export function planView() {
         () => plan.labels[l.id] ?? null,
         (n) => {
           plan.labels[l.id] = n;
+          plan.typed.add(l.id);
         },
         { placeholder: 'None', 'aria-label': `${l.name}, in ${next}` },
       ),
@@ -272,6 +280,61 @@ export function planView() {
     fit.textContent = `Use ${formatMoney(fitting() ?? 0)}, which fits this budget`;
   });
 
+  // Savings first, then bills, then the rest. What the person typed stays.
+  const suggest = () => {
+    Object.assign(
+      plan.labels,
+      suggestSplit({
+        scope: s,
+        total: plan.total,
+        typed: Object.fromEntries([...plan.typed].map((id) => [id, plan.labels[id]])),
+        rows: plan.rows,
+        saved: totalSaved,
+        kept: s.wallets
+          .filter((w) => !s.labelsIn(w).length)
+          .reduce((n, w) => n + (plan.wallets[w.id] ?? 0), 0),
+      }),
+    );
+    for (const w of s.wallets) if (s.labelsIn(w).length) plan.wallets[w.id] = null;
+    plan.suggested = true;
+    plan.goal = fitting();
+  };
+  const pressSuggest = () => {
+    if (!plan.total) throw new Error('Please enter an amount for the month first, such as 20tr.');
+    const { labels, wallets, goal: weekly, suggested } = plan;
+    Object.assign(plan, { labels: { ...labels }, wallets: { ...wallets } });
+    suggest();
+    app.render();
+    toast(`${formatMoney(plan.total)} is split. Change what you want.`, {
+      name: 'Undo',
+      run: () => {
+        if (state.plan !== plan) return;
+        Object.assign(plan, { labels, wallets, goal: weekly, suggested });
+        app.render();
+      },
+    });
+  };
+  const bills = () => s.labels.filter((l) => l.fixed).reduce((n, l) => n + (plan.labels[l.id] ?? 0), 0);
+  const parts = () => [
+    ['Set aside first', added('save')],
+    ['Bills', bills()],
+    ['Everyday', added('spend') - bills()],
+  ];
+  const rent = plan.suggested && rentMissing(s, plan.labels);
+  const total = input(
+    () => plan.total,
+    (n) => {
+      plan.total = n;
+    },
+    { class: 'large', 'aria-label': `To use in ${next}`, required: true },
+  );
+  // A suggestion follows the total.
+  total.addEventListener('change', () => {
+    if (!plan.suggested || !plan.total) return;
+    suggest();
+    sums();
+  });
+
   const view = [
     h(
       'button',
@@ -317,19 +380,46 @@ export function planView() {
         window.scrollTo(0, 0);
         toast(`${next}’s budget is set${several ? ` for ${s.name}` : ''}.`);
       },
+      h('label', { class: 'hero' }, h('span', { class: 'lead' }, `To use in ${next}`), total),
       h(
-        'label',
-        { class: 'hero' },
-        h('span', { class: 'lead' }, `To use in ${next}`),
-        input(
-          () => plan.total,
-          (n) => {
-            plan.total = n;
-          },
-          { class: 'large', 'aria-label': `To use in ${next}`, required: true },
+        'section',
+        { class: 'suggest' },
+        plan.suggested
+          ? h(
+              'dl',
+              {},
+              parts().map(([name], i) =>
+                h(
+                  'div',
+                  { class: 'between' },
+                  h('dt', {}, name),
+                  live(h('dd', { class: 'number figure' }), () => formatMoney(parts()[i][1])),
+                ),
+              ),
+            )
+          : h(
+              'p',
+              { class: 'soft' },
+              s.objective.kind === 'business'
+                ? 'Get a suggestion: your reserve fund first, then what each label used last month.'
+                : 'Get a suggestion: your emergency fund first, then bills, then everyday spending.',
+            ),
+        h(
+          'p',
+          { class: 'soft' },
+          rent
+            ? 'If you pay rent, type it below and tap again. Amounts you type stay as they are.'
+            : 'Amounts you type stay as they are.',
+        ),
+        h(
+          'button',
+          { type: 'button', class: 'wide', onclick: (e) => busy(e.currentTarget, pressSuggest) },
+          h('span', {}, plan.suggested ? 'Fit the rest again' : 'Suggest a split'),
+          icon('arrow'),
         ),
       ),
-      s.wallets.map(wallet),
+      // Money to set aside comes before money to spend.
+      [...s.wallets].sort((a, b) => (b.kind === 'save') - (a.kind === 'save')).map(wallet),
       field(
         'Weekly spending goal',
         goal,
