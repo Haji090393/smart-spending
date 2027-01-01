@@ -1,10 +1,12 @@
 // Rules shared by the app and the Telegram bot.
 import { formatMoney, plain } from './money.js';
+import { monthShares } from './shares.js';
 import { sum, supplyStatus, weeklyReport } from './report.js';
 import { addDays, addMonths, formatDay, monthStart, weekStart } from './dates.js';
 import {
   budgetAt,
   budgetDue,
+  budgetLines,
   inWallet,
   limitsOf,
   monthOf,
@@ -25,6 +27,15 @@ export function crossedLimits(limits, before, after) {
       ? `${l.name} is ${formatMoney(spent - l.limit)} over its limit.`
       : `${l.name} is at ${Math.round((spent / l.limit) * 100)}% of its limit.`;
   });
+}
+
+// What is left of the budget a spending belongs to, such as "Eating out:
+// 550.000đ left of 1.500.000đ", or '' without one. Going over has its own line.
+export function leftLine(scope, row, rows) {
+  const line = budgetLines(scope, rows).find((l) => !l.saving && l.limit && l.has(row));
+  return line && line.used <= line.limit
+    ? `${line.name}: ${formatMoney(line.limit - line.used)} left of ${formatMoney(line.limit)}.`
+    : '';
 }
 
 // Supplies named by a spending, such as "gạo", with the day they were bought.
@@ -79,6 +90,15 @@ export function eveningMessage({ rows, loggedToday, data, settings, supplies, to
   return parts.join('\n\n');
 }
 
+// The two labels furthest from their planned share of the month.
+const offPlan = (shares) =>
+  shares?.off.length
+    ? `\nFurthest from plan: ${shares.off
+        .slice(0, 2)
+        .map((l) => `${l.name} ${l.actual}% instead of ${l.plan}%`)
+        .join(', ')}.`
+    : '';
+
 // Asks for the budget of a month that starts tomorrow, or has just started, or
 // '' when none is open. rows cover the month before it. Asked at most 4 times.
 export function budgetMessage({ rows, data, budgets, today }) {
@@ -96,7 +116,7 @@ export function budgetMessage({ rows, data, budgets, today }) {
       .map((w) => ({ w, by: sum(inWallet(s, w, month)) - w.monthly_amount }))
       .filter((x) => x.by > 0)
       .sort((a, b) => b.by - a.by)[0];
-    return `${data.objectives.length > 1 ? `${s.name}: ` : ''}${formatMoney(m.spent)} spent in ${name(last)}${m.planned === null ? '' : ` of ${formatMoney(m.planned)}`}.${over ? ` ${over.w.name} went over by ${formatMoney(over.by)}.` : ''}`;
+    return `${data.objectives.length > 1 ? `${s.name}: ` : ''}${formatMoney(m.spent)} spent in ${name(last)}${m.planned === null ? '' : ` of ${formatMoney(m.planned)}`}.${over ? ` ${over.w.name} went over by ${formatMoney(over.by)}.` : ''}${offPlan(monthShares(s, month))}`;
   });
   return [
     `🗓 ${name(due.month)} ${due.day === 0 ? 'starts tomorrow' : 'has started'}. What is your budget?`,

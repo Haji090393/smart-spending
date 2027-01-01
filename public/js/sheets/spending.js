@@ -12,7 +12,7 @@ import {
   walletOf,
 } from '../data/state.js';
 import { matchLine, rowOf } from '../screens/money-list.js';
-import { boughtSupplies, crossedLimits } from '../shared/alerts.js';
+import { boughtSupplies, crossedLimits, leftLine } from '../shared/alerts.js';
 import { paidInCash } from '../shared/cash.js';
 import { today } from '../shared/dates.js';
 import { formatMoney } from '../shared/money.js';
@@ -55,10 +55,12 @@ export async function saveSpending(rows, { undo = false } = {}) {
   const elsewhere = scopes(state).find(
     (s) => s.objective.id !== scope(state.filter).objective.id && s.all(saved).length === saved.length,
   );
+  const now = saved.length === 1 && state.thisMonth.find((r) => r.id === saved[0].id);
   const messages = [
     `${aside ? 'Set aside' : 'Saved'} ${formatMoney(sum(saved))}${elsewhere ? ` in ${elsewhere.name}` : ''}.`,
     ...scopes(state).flatMap((s) => crossedLimits(limitsOf(s), before, state.thisMonth)),
-  ];
+    now ? leftLine(scopeWith(now), now, state.thisMonth) : '',
+  ].filter(Boolean);
   const owed = saved.reduce((all, r) => all + r.owed, 0);
   if (owed) messages.push(`${formatMoney(owed)} is owed to you.`);
   if (saved.some((r) => scopeWith(r).isGiven(r))) messages.push('It counts in Giving.');

@@ -130,7 +130,8 @@ test('shops, bills and treatments get their own type, and “cho” is not a mar
     Phone: ['viettel', 'nạp điện thoại'],
     'Home bills': ['tiền nước', 'tiền điện'],
     Transport: ['Green SM', 'grab', 'xăng'],
-    Shopping: ['shopee', 'tiktok shop', 'áo mới'],
+    Shopping: ['shopee', 'tiktok shop'],
+    Fashion: ['áo mới', 'Uniqlo', 'thời trang'],
     Gifts: ['quà cho mẹ'],
     'Home supplies': ['dầu gội', 'nước giặt'],
   };

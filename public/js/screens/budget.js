@@ -4,12 +4,12 @@ import { addMonths, daysBetween, formatDay, monthStart, today } from '../shared/
 import { formatMoney } from '../shared/money.js';
 import { inWallet, labelHas, monthOf, spentOf, stateOf, targetPlan } from '../shared/plan.js';
 import { byLabel, limitState, sum } from '../shared/report.js';
-import { labelSheet, objectiveSheet, walletSheet } from '../sheets/budget.js';
+import { labelSheet, makeMain, walletSheet } from '../sheets/budget.js';
 import { spendingSheet } from '../sheets/spending.js';
 import { pictureOf } from '../ui/icons.js';
 import { labelTile, objectiveTabs } from '../ui/inputs.js';
-import { big, h, icon, meter, ruled, section, tile } from '../ui/ui.js';
-import { budgetCard, planView } from './month-plan.js';
+import { big, busy, h, icon, meter, ruled, section, tile } from '../ui/ui.js';
+import { budgetCard, openPlan, planView } from './month-plan.js';
 import { beginSetup } from './setup-draft.js';
 
 export const plainMoney = (n) => formatMoney(n).slice(0, -1);
@@ -84,8 +84,18 @@ export function budgetView() {
     objective.id &&
       h(
         'button',
-        { type: 'button', class: 'link', onclick: () => objectiveSheet(objective) },
-        objective.monthly_amount === null ? 'Set a monthly amount' : 'Change amounts',
+        {
+          type: 'button',
+          class: 'link',
+          onclick: (e) => busy(e.currentTarget, () => openPlan(monthStart(today()), objective.id)),
+        },
+        objective.monthly_amount === null ? 'Set a monthly amount' : `Change ${monthName()}’s budget`,
+      ),
+    !s.main &&
+      h(
+        'button',
+        { type: 'button', class: 'link', onclick: (e) => busy(e.currentTarget, () => makeMain(objective)) },
+        `Make ${s.name} the main one`,
       ),
     unset &&
       h(

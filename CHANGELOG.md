@@ -1,5 +1,18 @@
 # Changelog
 
+## A budget for each label (1 January 2027)
+
+- The budget of a month gives each label its own amount, such as Eating out or Transport, for one objective after the other. A wallet is the sum of its labels. What a wallet had before stays as "Not split yet" until it is given to labels.
+- Each label shows what it used in the month before. What is left to give out stays in view.
+- Money out shows the budget of each objective, and of each label once an objective is chosen, with what is most used up first. A tap on a label lists only its spending. Earlier months keep the budget they had.
+- **Suggest a split** fills in the whole month from one total: the emergency fund first, with all of the 20% for savings until its target is reached, then bills at what they cost last month, then everyday labels by fixed shares. Amounts that were typed stay, and the rest is fitted around them. Rent is asked for, not guessed. In Business it is the reserve fund, then what each label used last month.
+- From the last day of a month, Report shows the planned and the actual share of each label, with the largest difference first, and what was left or overspent. The message that evening names the two labels furthest from plan.
+- The first month uses fixed shares. After that, **Suggest a split** goes from the month before: each everyday label gets the middle between its planned and its actual share, and what was left over goes to the emergency fund. When more was spent than planned, savings stay and everyday labels shrink. It needs at least 10 days with spending; otherwise it uses the fixed shares.
+- After a spending is added, the app and Telegram say what is left for its label.
+- The budget of the running month can be changed the same way, from Budget.
+- New suggested label Fashion in Personal and Family, and Investment in Family. Clothes and shoes go to Fashion.
+- Needs migration `0013_label_budgets`, then the bot, then the website.
+
 ## Real balances (31 December 2026)
 
 - "You have" no longer includes cash that was never counted.

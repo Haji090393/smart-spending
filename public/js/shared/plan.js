@@ -94,6 +94,70 @@ export function monthOf(scope, rows) {
   };
 }
 
+// What a wallet gets when its labels have amounts of their own. set is an amount
+// for the whole wallet, which stays until the labels need more.
+export const walletAmount = (set, labels) =>
+  set === null && labels.every((n) => n === null)
+    ? null
+    : Math.max(
+        set ?? 0,
+        labels.reduce((all, n) => all + (n ?? 0), 0),
+      );
+
+// A month's spending against its budget, in lines that add up to all of it:
+// labels with an amount, what is left of each wallet for its other labels, and
+// labels without any budget that were used. has tells whether a spending is in
+// a line.
+export function budgetLines(scope, rows) {
+  const line = (values) => {
+    const used = sum(rows.filter(values.has));
+    return { limit: null, saving: false, paid: false, ...values, used };
+  };
+  const ofLabel = (l, w) =>
+    line({
+      key: l.id,
+      label: l,
+      wallet: w,
+      name: l.name,
+      limit: l.monthly_limit ?? null,
+      saving: w?.kind === 'save',
+      paid: l.fixed,
+      has: w
+        ? (r) => r.label_id === l.id && scope.wallet(r)?.id === w.id
+        : (r) => r.label_id === l.id && !scope.wallet(r),
+    });
+  const inWallets = scope.wallets.flatMap((w) => {
+    const all = scope.labelsIn(w).map((l) => ofLabel(l, w));
+    const planned = all.filter((x) => x.limit !== null);
+    const own = new Set(planned.map((x) => x.key));
+    const rest = (w.monthly_amount ?? 0) - planned.reduce((n, x) => n + x.limit, 0);
+    if (rest > 0)
+      return [
+        ...planned,
+        line({
+          key: w.id,
+          wallet: w,
+          name: planned.length ? `Other in ${w.name}` : w.name,
+          limit: rest,
+          saving: w.kind === 'save',
+          has: (r) => scope.wallet(r)?.id === w.id && (!own.has(r.label_id) || scope.isGiven(r)),
+        }),
+      ];
+    const given =
+      w === scope.giving && line({ key: w.id, wallet: w, name: 'Paid for other people', has: scope.isGiven });
+    return [...all, given].filter((x) => x && (x.limit !== null || x.used > 0));
+  });
+  const loose = [
+    ...scope.loose.map((l) => ofLabel(l, null)),
+    line({
+      key: 'none',
+      name: 'No label',
+      has: (r) => !r.label_id && !scope.wallet(r) && scope.all([r]).length > 0,
+    }),
+  ].filter((x) => x.limit !== null || x.used > 0);
+  return [...inWallets, ...loose];
+}
+
 // The limits to watch: spending wallets first, then labels. has tells whether a
 // spending uses a limit. What was paid for someone else leaves its own label's.
 export function limitsOf(scope) {
@@ -133,9 +197,18 @@ export const stateOf = (limit, spent) => {
   return limit.paid && state === 'near' ? 'ok' : state;
 };
 
+// The objective a label's amount is planned in. A label in no wallet belongs to
+// the main one.
+export function homeOf(data) {
+  const walletOf = new Map(data.wallets.map((w) => [w.id, w]));
+  const main = [...data.objectives].sort(byPosition)[0]?.id;
+  return (label) => walletOf.get(label.wallet_id)?.objective_id ?? main;
+}
+
 // The same plan with the amounts of one month: those of the newest month that
 // was set up to then. budgets are the rows of month_budgets.
 export function budgetAt(data, budgets, month) {
+  const home = homeOf(data);
   const rows = new Map();
   for (const b of [...budgets].sort((x, y) => (x.month < y.month ? -1 : 1)))
     if (b.month <= month) rows.set(b.objective_id, b);
@@ -149,6 +222,10 @@ export function budgetAt(data, budgets, month) {
       const b = rows.get(w.objective_id);
       return b && w.id in b.wallets ? { ...w, monthly_amount: b.wallets[w.id] } : w;
     }),
+    labels: data.labels.map((l) => {
+      const amounts = rows.get(home(l))?.labels ?? {};
+      return l.id in amounts ? { ...l, monthly_limit: amounts[l.id] } : l;
+    }),
   };
 }
 
@@ -156,6 +233,10 @@ export function budgetAt(data, budgets, month) {
 // to start from, and changes has the new ones.
 export function budgetRow(data, objective_id, month, changes = {}) {
   const o = data.objectives.find((x) => x.id === objective_id);
+  const home = homeOf(data);
+  const labels = Object.fromEntries(
+    data.labels.filter((l) => home(l) === objective_id).map((l) => [l.id, l.monthly_limit ?? null]),
+  );
   const wallets = Object.fromEntries(
     data.wallets.filter((w) => w.objective_id === objective_id).map((w) => [w.id, w.monthly_amount]),
   );
@@ -166,6 +247,7 @@ export function budgetRow(data, objective_id, month, changes = {}) {
     weekly_goal: o?.weekly_goal ?? null,
     ...changes,
     wallets: { ...wallets, ...changes.wallets },
+    labels: { ...labels, ...changes.labels },
   };
 }
 

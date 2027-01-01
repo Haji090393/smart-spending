@@ -1,6 +1,6 @@
 // The message about a saved spending, and the buttons under it.
 // deno-lint-ignore-file no-explicit-any
-import { boughtSupplies, crossedLimits } from '../../../public/js/shared/alerts.js';
+import { boughtSupplies, crossedLimits, leftLine } from '../../../public/js/shared/alerts.js';
 import { formatMoney } from '../../../public/js/shared/money.js';
 import { paidOf } from '../../../public/js/shared/payments.js';
 import { limitsOf, scopeOf, scopes } from '../../../public/js/shared/plan.js';
@@ -83,8 +83,11 @@ export async function confirm(
   const scope = scopeOf(data, row.objective_id);
   const label = scope.labels.find((l: Label) => l.id === row.label_id);
   const lines = [`✅ ${amountLine(row)}`, place(data, row)];
-  if (settings.alert_limits !== false)
+  if (settings.alert_limits !== false) {
+    const left = leftLine(scope, row, [...month, row]);
+    if (left) lines.push(left);
     lines.push(...crossedLimits(limitsOf(scope), month, [...month, row]).map((l: string) => `⚠️ ${l}`));
+  }
   for (const { supply, day } of boughtSupplies(supplies, [row])) {
     await ask(db.from('supplies').update({ last_bought: day }).eq('id', supply.id).eq('user_id', user));
     lines.push(`🧺 ${supply.name} marked as bought.`);
