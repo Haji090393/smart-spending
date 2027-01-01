@@ -18,6 +18,7 @@ import { leftOverSheet } from '../sheets/left-over.js';
 import { labelTile } from '../ui/inputs.js';
 import { big, busy, h, icon } from '../ui/ui.js';
 import { dayName, dayOf, time } from './money-list.js';
+import { sharesView } from './month-shares.js';
 
 const near = (n) => formatMoney(Math.round(n / 1000) * 1000);
 const soft = (...text) => h('p', { class: 'soft' }, ...text);
@@ -48,6 +49,7 @@ export function monthView(all) {
       soft(
         `${without.join(' and ')} ${without.length === 1 ? 'has' : 'have'} no monthly amount, so only the speed counts ${without.length === 1 ? 'it' : 'them'}.`,
       ),
+    sharesView(shown, month),
     categories(parts, month, all),
   ];
 }

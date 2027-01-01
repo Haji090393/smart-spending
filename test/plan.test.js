@@ -18,6 +18,7 @@ import {
   walletAmount,
   weeklyGoal,
 } from '../public/js/shared/plan.js';
+import { monthShares } from '../public/js/shared/shares.js';
 import { suggestSplit } from '../public/js/shared/suggest.js';
 import { TEMPLATES } from '../public/js/shared/templates.js';
 import { PLAN, TODAY, spend } from './fixtures.js';
@@ -207,7 +208,7 @@ test('a suggested split saves first, keeps what was typed and uses the whole mon
         w.name,
       );
   const split = (kind, options) =>
-    suggestSplit({ scope: scopeOf(planOf(kind), 'O'), total: 20000000, ...options });
+    suggestSplit({ scope: scopeOf(planOf(kind), 'O'), total: 20000000, ...options }).amounts;
   const all = (amounts) => Object.values(amounts).reduce((n, x) => n + (x ?? 0), 0);
 
   const family = split('family');
@@ -234,7 +235,7 @@ test('a suggested split saves first, keeps what was typed and uses the whole mon
   // Almost at the target: only what is missing, and the other savings get the rest.
   const data = planOf('personal');
   data.labels.find((l) => l.id === 'Emergency fund').target_amount = 30000000;
-  const near = suggestSplit({ scope: scopeOf(data, 'O'), total: 20000000, saved: () => 29500000 });
+  const near = suggestSplit({ scope: scopeOf(data, 'O'), total: 20000000, saved: () => 29500000 }).amounts;
   assert.deepEqual([near['Emergency fund'], near.Saving, near.Investment], [500000, 1750000, 1750000]);
   // More typed than there is: nothing goes below zero.
   const much = split('personal', { typed: { Rent: 30000000 } });
@@ -242,6 +243,105 @@ test('a suggested split saves first, keeps what was typed and uses the whole mon
   // Business has no usual split: the reserve, and what was used.
   const business = split('business', { rows: [spend('Ads', 300000)] });
   assert.deepEqual([business['Reserve fund'], business.Ads, all(business)], [2000000, 300000, 2300000]);
+});
+
+test('the next month learns from the actual shares and from what was left', () => {
+  const data = {
+    objectives: [{ id: 'O', kind: 'family', position: 0, monthly_amount: 20000000, weekly_goal: null }],
+    wallets: [
+      { id: 'h', name: 'Home', kind: 'spend', position: 0 },
+      { id: 'f', name: 'Food', kind: 'spend', position: 1 },
+      { id: 's', name: 'Safety', kind: 'save', position: 2 },
+    ].map((w) => ({ ...w, objective_id: 'O', monthly_amount: null })),
+    labels: [
+      ['Home bills', 'h', 2000000, true],
+      ['Groceries', 'f', 8000000],
+      ['Eating out', 'f', 6000000],
+      ['Cafés & bars', 'f', null],
+      ['Emergency fund', 's', 4000000],
+    ].map(([id, wallet_id, monthly_limit, fixed = false], position) => ({
+      id,
+      name: id,
+      wallet_id,
+      monthly_limit,
+      fixed,
+      position,
+    })),
+  };
+  const scope = scopeOf(data, 'O');
+  const days = (label, each, n = 10) =>
+    Array.from({ length: n }, (_, i) => spend(label, each, `2027-01-${String(i + 1).padStart(2, '0')}`));
+  const next = (rows, more) => suggestSplit({ scope, total: 20000000, rows, ...more });
+  const all = (x) => Object.values(x.amounts).reduce((n, v) => n + (v ?? 0), 0);
+
+  // Spent less: halfway down, and what is free goes to the emergency fund.
+  const calm = [
+    ...days('Groceries', 600000),
+    ...days('Eating out', 400000),
+    spend('Home bills', 1800000, '2027-01-05'),
+    spend('Emergency fund', 4000000, '2027-01-02'),
+  ];
+  const less = next(calm);
+  assert.equal(less.learned, true);
+  assert.deepEqual(less.amounts, {
+    'Home bills': 1800000,
+    Groceries: 7000000,
+    'Eating out': 5000000,
+    'Cafés & bars': null,
+    'Emergency fund': 6200000,
+  });
+  assert.equal(all(less), 20000000);
+  // The same shares hold for another total.
+  assert.equal(next(calm, { total: 10000000 }).amounts.Groceries, 3500000);
+
+  // Spent more: the savings stay, and everyday labels shrink to fit.
+  const wild = [
+    ...days('Groceries', 900000),
+    ...days('Eating out', 1000000),
+    spend('Home bills', 2000000, '2027-01-05'),
+    spend('Cafés & bars', 1000000, '2027-01-06'),
+  ];
+  const more = next(wild);
+  assert.equal(more.amounts['Emergency fund'], 4000000);
+  assert.ok(
+    more.amounts['Cafés & bars'] > 0 &&
+      more.amounts['Eating out'] > 6000000 - 50000 &&
+      more.amounts.Groceries < 8000000,
+  );
+  assert.equal(all(more), 20000000);
+  // A reached target takes nothing, so the rest is shown as left to give out.
+  data.labels[4].target_amount = 1000000;
+  assert.equal(
+    next(calm, { scope: scopeOf(data, 'O'), before: scopeOf(data, 'O'), saved: () => 1000000 }).amounts[
+      'Emergency fund'
+    ],
+    null,
+  );
+
+  // Too few days, or a month without label amounts: the fixed shares.
+  assert.equal(next(calm.slice(0, 5)).learned, false);
+  const bare = scopeOf({ ...data, labels: data.labels.map((l) => ({ ...l, monthly_limit: null })) }, 'O');
+  assert.equal(next(calm, { scope: bare, before: bare }).learned, false);
+  assert.equal(monthShares(bare, calm), null);
+
+  const shares = monthShares(scope, wild);
+  assert.deepEqual(
+    shares.off.map((l) => [l.name, l.plan, l.actual]),
+    [
+      ['Eating out', 30, 50],
+      ['Emergency fund', 20, 0],
+      ['Groceries', 40, 45],
+      ['Cafés & bars', 0, 5],
+    ],
+  );
+  assert.deepEqual(
+    [shares.same.map((l) => l.name), shares.rest, shares.restShare],
+    [['Home bills'], -2000000, -10],
+  );
+  assert.match(
+    budgetMessage({ rows: wild, data, budgets: [], today: '2027-01-31' }),
+    /Furthest from plan: Eating out 50% instead of 30%, Emergency fund 0% instead of 20%\./,
+  );
 });
 
 test('a label has its own amount in each month', () => {

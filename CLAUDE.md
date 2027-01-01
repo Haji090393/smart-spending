@@ -49,6 +49,8 @@ The GitHub repository is public. Never commit secrets, email addresses or real s
 - Read amounts through `budgetAt()` and write them with `saveBudget()` in the app. `monthly_amount` and `weekly_goal` in `objectives`, `monthly_amount` in `wallets` and `monthly_limit` in `labels` are only the start for a month before any row.
 - In the plan of a month, a wallet gets what its labels need (`walletAmount()`). An amount for the whole wallet stays until the labels need more, and its rest is "Not split yet".
 - A suggested split (`suggest.js`) goes in this order: the emergency fund until its target, other savings, bills, everyday labels. It never changes an amount the person typed, and uses all of the month in Personal and Family. Its shares are the numbers in `templates.js`, which add up to the share of each wallet.
+- Once a month can be learned from (`canLearn()`: its labels had amounts, and 10 days have spending), the next split gives each everyday label the middle between its planned and actual share. What is free goes to savings, and what lacks comes off everyday labels, never off savings.
+- Planned and actual shares (`monthShares()`) are percent of the whole month's amount, and are shown from the last day of the month.
 - The lines of `budgetLines()` add up to all spending of the objective.
 - The next month's budget is asked at 22:00 Vietnam time on the last day of a month, and on the first three days while it has no row.
 - "cho" means "for". Only "chợ" and "đi chợ" are the market.
@@ -90,6 +92,7 @@ In `public/js/shared`:
 | `plan.js` | The sums over objectives, wallets, labels and month budgets |
 | `templates.js` | The objectives there are, and the wallets and labels suggested for each |
 | `suggest.js` | The suggested split of a month's amount over the labels. Only the app uses it |
+| `shares.js` | The planned and actual share of each label in a month |
 | `placing.js`, `labels.js` | Finding the objective and the label from words |
 | `insight.js` | The monthly report: speed, left over, and what changed. Only the app uses it |
 | `report.js`, `alerts.js` | Weekly report, limits, evening message |

@@ -14,6 +14,7 @@ import {
   weeklyGoal,
 } from '../shared/plan.js';
 import { sum } from '../shared/report.js';
+import { canLearn } from '../shared/shares.js';
 import { rentMissing, suggestSplit } from '../shared/suggest.js';
 import { KINDS } from '../shared/templates.js';
 import { labelSheet } from '../sheets/budget.js';
@@ -128,7 +129,9 @@ export function planView() {
       plan.labels[l.id] = l.monthly_limit ?? null;
       if (l.monthly_limit) plan.typed.add(l.id);
     }
-  const before = budgetLines(scopeOf(budgetAt(state, state.budgets, plan.last), plan.objective), plan.rows);
+  const lastPlan = scopeOf(budgetAt(state, state.budgets, plan.last), plan.objective);
+  const before = budgetLines(lastPlan, plan.rows);
+  const learns = canLearn(lastPlan, plan.rows);
   const next = monthName(plan.month);
   const last = formatDay(plan.last, { month: 'short' });
   const several = state.objectives.length > 1;
@@ -282,20 +285,23 @@ export function planView() {
 
   // Savings first, then bills, then the rest. What the person typed stays.
   const suggest = () => {
-    Object.assign(
-      plan.labels,
-      suggestSplit({
-        scope: s,
-        total: plan.total,
-        typed: Object.fromEntries([...plan.typed].map((id) => [id, plan.labels[id]])),
-        rows: plan.rows,
-        saved: totalSaved,
-        kept: s.wallets
-          .filter((w) => !s.labelsIn(w).length)
-          .reduce((n, w) => n + (plan.wallets[w.id] ?? 0), 0),
-      }),
-    );
+    // With a month to learn from, what Giving needs is worked out again each time.
+    const again = learns && plan.rows.some(s.isGiven);
+    const { amounts, given } = suggestSplit({
+      scope: s,
+      before: lastPlan,
+      total: plan.total,
+      typed: Object.fromEntries([...plan.typed].map((id) => [id, plan.labels[id]])),
+      rows: plan.rows,
+      saved: totalSaved,
+      kept: s.wallets
+        .filter((w) => !s.labelsIn(w).length && !(again && w.id === s.giving?.id))
+        .reduce((n, w) => n + (plan.wallets[w.id] ?? 0), 0),
+    });
+    Object.assign(plan.labels, amounts);
     for (const w of s.wallets) if (s.labelsIn(w).length) plan.wallets[w.id] = null;
+    // What is paid for other people has no label of its own.
+    if (given) plan.wallets[s.giving.id] = given + split(s.giving).reduce((n, x) => n + (x ?? 0), 0);
     plan.suggested = true;
     plan.goal = fitting();
   };
@@ -400,9 +406,11 @@ export function planView() {
           : h(
               'p',
               { class: 'soft' },
-              s.objective.kind === 'business'
-                ? 'Get a suggestion: your reserve fund first, then what each label used last month.'
-                : 'Get a suggestion: your emergency fund first, then bills, then everyday spending.',
+              learns
+                ? `Get a suggestion from ${monthName(plan.last)}: between what you planned and what you really spent. What was left over goes to your savings.`
+                : s.objective.kind === 'business'
+                  ? 'Get a suggestion: your reserve fund first, then what each label used last month.'
+                  : 'Get a suggestion: your emergency fund first, then bills, then everyday spending in usual shares.',
             ),
         h(
           'p',
